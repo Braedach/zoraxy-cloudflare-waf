@@ -3,9 +3,9 @@
 `forensic-report.sh` reads Zoraxy's current-month access log and writes a plain-text report of what reached your proxy and what was
 refused. It is the **reporting** half of the setup: the plugin in this repository acts in seconds, and the report shows you, once a week,
 what the proxy saw. Read-only: it never changes Zoraxy, the plugin or Cloudflare, and never reads the plugin's configuration file
-(which holds an API token).
+(which holds an API token). It sends no request anywhere unless you turn on the optional header check (below).
 
-Version 2.12.0. MIT licence, like the rest of the repository.
+Version 2.13.0. MIT licence, like the rest of the repository.
 
 ## What the report contains
 
@@ -28,6 +28,24 @@ bans this month by source and detector, expiry actions, errors, last heartbeat, 
 went offline, when it came back and for how long. An outage that began before the first event of the month is traced back through the previous month's journal, so its start is true, not the start of the month. The outage list explains the checker gaps: the checker goes silent while monitored hosts are offline,
 so a silent checker does not mean Zoraxy was down. It is a separate file on purpose, so the report can be shared without it.
 
+### Optional: security response headers
+
+With `HEADER_CHECK=1` the platform status also lists which proxied host names do not send common security response headers. Every
+enabled proxy rule's host names (aliases included) get one `GET /` through your own Zoraxy, and each line shows:
+
+- the baseline headers it does not send (`HEADER_BASELINE`; by default Strict-Transport-Security, X-Content-Type-Options,
+  X-Frame-Options, Referrer-Policy and Permissions-Policy). HSTS only counts over HTTPS, and a Content-Security-Policy with
+  `frame-ancestors` counts as X-Frame-Options;
+- `Server` or `X-Powered-By` banners, a banner with a version number (`nginx/1.31.9`) apart from one that only names the product.
+
+A missing header is reported, not judged: change `HEADER_BASELINE` to your own policy. Redirects are not followed, so the status code
+is shown. Wildcard, address-only and path rules are skipped and counted; files in `conf/proxy` that are not rule files are listed.
+
+**Off by default**, because it sends traffic: one request per host name, every run. Zoraxy logs those requests like any other, so they
+carry their own user agent (`zoraxy-forensic-headercheck/<version>`) and the report drops them from every count, saying how many. It
+needs no extra tools: rule files are read with awk and requests are made with `openssl s_client` (plain HTTP with bash if HTTPS does
+not answer). If nothing answers, the section says so and names the two settings to change.
+
 ## Install
 
 ```bash
@@ -40,8 +58,9 @@ mkdir -p /srv/zoraxy/reports && chmod 700 /srv/zoraxy/reports
 Run it by hand first: `sudo /usr/local/bin/forensic-report.sh`. With `EMAIL_TO` unset nothing is mailed; the two files are left in the reports directory.
 To re-run a past month without mailing it or touching your live reports: `FORENSIC_MONTH=2026-10 EMAIL_TO= REPORT_DIR=/tmp/fr /usr/local/bin/forensic-report.sh`.
 
-Requirements: bash, GNU grep with `-P`, awk, sed and coreutils. Optional: `journalctl` and `openssl` for the platform status, and a
-sendmail-compatible mailer if you want it mailed. Debian and Ubuntu have all of these.
+Requirements: bash, GNU grep with `-P`, awk, sed and coreutils. Optional: `journalctl` and `openssl` for the platform status (and
+`openssl` for the header check), and a sendmail-compatible mailer if you want it mailed. Debian and Ubuntu have all of these. No jq or
+curl is needed.
 
 ## Configuration
 
@@ -64,6 +83,12 @@ Everything is an optional environment variable. Nothing is hard-coded to one sit
 | `BURST_MIN_REQUESTS` | `20` | Requests from one outside address that make a burst |
 | `BURST_WINDOW_SECONDS` | `10` | The window they must fall in |
 | `BURST_PROBE_RE` | built in | Extended regex for "probe-like" request paths in the burst section |
+| `HEADER_CHECK` | `0` | `1` turns on the security response header check (platform status) |
+| `HEADER_CHECK_ADDR` | `127.0.0.1` | Address your Zoraxy answers on (an IPv6 address works too) |
+| `HEADER_CHECK_PORT` | `443` | Zoraxy's HTTPS port |
+| `HEADER_CHECK_HTTP_PORT` | `80` | Plain-HTTP port, tried when HTTPS does not answer |
+| `HEADER_CHECK_TIMEOUT` | `5` | Seconds per request |
+| `HEADER_BASELINE` | the five headers above | Headers every host should send, lower case, space separated |
 
 ## Reading it correctly
 
