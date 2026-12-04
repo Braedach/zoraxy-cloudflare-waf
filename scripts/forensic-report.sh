@@ -2,7 +2,7 @@
 
 ################################################################################
 # Zoraxy Forensic Report Generator (public edition)
-# Version: 2.12.0
+# Version: 2.13.0
 #
 # Part of https://github.com/Braedach/zoraxy-cloudflare-waf  (scripts/forensic-report.sh)
 # MIT licence, like the rest of the repository.
@@ -13,10 +13,12 @@
 #   failure sources, probe paths, user agents and alternate-port sweeps. It can also mail the report.
 #   A second file, platform-status-<timestamp>.txt, is written for the operator only (certificate
 #   expiry and renewal dates, Zoraxy restarts, the WAF plugin's health, uptime-checker gaps, and the
-#   periods in which Zoraxy's uptime monitor saw a proxied target offline).
+#   periods in which Zoraxy's uptime monitor saw a proxied target offline, and optionally which proxied
+#   host names lack common security response headers).
 #
 # Read-only: it never changes Zoraxy, the plugin or Cloudflare, and never reads the plugin's
-# configuration file (that holds an API token).
+# configuration file (that holds an API token). It sends no request anywhere unless you turn on
+# HEADER_CHECK, which sends one "GET /" per proxied host name to your own Zoraxy.
 #
 # Reports are CUMULATIVE month to date (one log file per month). Compare reports from the same
 # month, or a month's last report. Do not subtract weeks without checking.
@@ -36,6 +38,12 @@
 #   BURST_MIN_REQUESTS / BURST_WINDOW_SECONDS   what counts as a request burst  default 20 requests in 10 seconds
 #   BURST_PROBE_RE    extended regex for probe-like request paths (burst section)  default built in
 #   PLUGIN_DIR        the WAF plugin's folder (for platform status) default $ZORAXY_DIR/plugins/com.braedach.zoraxy.cloudflarewaf
+#   HEADER_CHECK      1 = check security response headers (platform status); default 0 (off)
+#   HEADER_CHECK_ADDR / HEADER_CHECK_PORT   where Zoraxy answers HTTPS   default 127.0.0.1 / 443
+#   HEADER_CHECK_HTTP_PORT   plain-HTTP port, tried when HTTPS does not answer   default 80
+#   HEADER_CHECK_TIMEOUT     seconds per request                          default 5
+#   HEADER_BASELINE   headers every host should send (lower case, space separated)
+#                     default: strict-transport-security x-content-type-options x-frame-options referrer-policy permissions-policy
 #
 # Install
 #   install -m 700 -o root -g root forensic-report.sh /usr/local/bin/forensic-report.sh
@@ -43,35 +51,30 @@
 #   crontab:   0 23 * * 0  EMAIL_TO=you@example.com /usr/local/bin/forensic-report.sh
 #
 # Requirements: bash, GNU grep (with -P), awk, sed, coreutils. Optional: journalctl and openssl
-# (platform status), sendmail-compatible mailer (mail).
+# (platform status; openssl also for the header check), sendmail-compatible mailer (mail).
+# No jq or curl: rule files are read with awk, and requests are made with openssl or bash.
 #
 # Treat the report as sensitive until you have read it: it lists client addresses and the
 # hosts they asked for. Share the forensic report only after review; never share platform-status.
 #
-# Key Changes in v2.12.0:
-#   - Added: "Request Bursts from External Addresses". One row per non-LAN address that sent BURST_MIN_REQUESTS (20) or more requests within
-#     BURST_WINDOW_SECONDS (10 s), whatever Zoraxy did with them: requests in the busiest window, when, its span, how many were proxied to
-#     the application and how many Zoraxy refused, distinct paths, how many of those look like probes, main target and commonest status.
-#     Why: a scripted sweep of about 54 credential and configuration paths in four seconds (seven of them in November 2026) is served by
-#     Zoraxy and proxied, so it appeared in NO attack table: the Exploit / Probe section lists only requests Zoraxy blocked. It showed only as
-#     an address with about 55 requests in the external list. Rows are ordered by probe-like paths, then size; a browser loading a page is
-#     a burst with few probe-like paths.
-#   - Added (platform status): plugin stops by Zoraxy are counted apart from plugin errors. When Zoraxy stops (weekly update, host reboot)
-#     its plugin manager logs "plugin ... encounted a fatal error ... signal: terminated" for each plugin. That is the shutdown signal, not a
-#     fault, and it never reached the "Errors/warnings" figure (which counts the plugin's own journal lines); now it is stated: stop lines and
-#     how many stops, and any OTHER plugin-manager "fatal error" (a real crash) separately, with its last lines.
-#   - Changed (platform status): a monitored-target outage that began before the first event of the month now shows its true start. The
-#     outage section reads the previous month's journal as well and shows an outage that overlaps the month and whose target logged an event in the month (a target retired earlier, which
-#     the monitor no longer logs, is not listed as offline for ever); a note says when a start comes from the previous month. If the journal does not reach back that far the start is still the first event it holds. (1 Nov 2026 showed about 18 hours
-#     for outages that had lasted three days.)
-#   - Changed: FORENSIC_MONTH, LOGDIR, REPORT_DIR and EMAIL_TO are configurable (see Configuration above), so a past month can be re-run without
-#     mailing it or writing into the live reports directory. The Zoraxy starts, plugin, renewal and outage journal queries use the month's own window.
-#     The certificate and process sections are always the live state at run time; for a past month the platform status says so.
-#   - Changed: the report header gains a "Month:" line (to date, or complete).
-#   - Unchanged: every other section and number, the report file names, the mail format (both attachments), and the 2300 Sunday cron line.
-#
+# Key Changes in v2.13.0:
+#   - Added (platform status, OFF by default): "Security response headers". With HEADER_CHECK=1 every enabled proxy rule's host
+#     names (aliases included) get one "GET /" through your own Zoraxy (HEADER_CHECK_ADDR:HEADER_CHECK_PORT, default 127.0.0.1:443,
+#     plain HTTP on HEADER_CHECK_HTTP_PORT if HTTPS does not answer). Listed per host name: baseline headers it does not send
+#     (HEADER_BASELINE; HSTS only counts over HTTPS; a CSP with frame-ancestors counts as X-Frame-Options) and Server or X-Powered-By
+#     banners, a banner with a version number apart from one that names only the product. Redirects are not followed; the status code
+#     is shown. Wildcard, address-only and path rules are skipped and counted. Files in conf/proxy that are not rule files are listed.
+#     Results go in the operator-only platform status, never in the shareable report.
+#   - The check's requests carry their own user agent (zoraxy-forensic-headercheck/<version>). Zoraxy logs them like any request, so
+#     the report drops them from every count and says how many it dropped; without this they would show next week as an outside
+#     burst from 127.0.0.1.
+#   - No new requirement: rule files are read with awk (no jq) and requests are made with openssl s_client (already optional, for
+#     certificates) or bash for plain HTTP (no curl). Without openssl the section says so and the rest runs.
+#   - Unchanged with HEADER_CHECK unset: every section, number and file name, the mail format and the cron line.
 #
 # Version history (short; the full history is in the repository's git log)
+#   2.13.0  optional security response header check in the platform status (off by default; no jq or curl); its own
+#           requests are dropped from the report's counts.
 #   2.12.0  new "Request Bursts from External Addresses" section (scripted sweeps that Zoraxy served and proxied now show up);
 #           plugin stops counted apart from plugin crashes; a target already offline at the start of the month is looked up
 #           in the previous month's journal; the month, log and report directories and the recipient are configurable.
@@ -104,6 +107,12 @@ PLUGIN_DIR="${PLUGIN_DIR:-$ZORAXY_DIR/plugins/com.braedach.zoraxy.cloudflarewaf}
 BURST_MIN_REQUESTS="${BURST_MIN_REQUESTS:-20}"
 BURST_WINDOW_SECONDS="${BURST_WINDOW_SECONDS:-10}"
 # Paths a legitimate visitor does not ask for: dotfiles and tool folders, secret and config files, framework disclosures, traversal.
+HEADER_CHECK="${HEADER_CHECK:-0}"
+HEADER_CHECK_ADDR="${HEADER_CHECK_ADDR:-127.0.0.1}"
+HEADER_CHECK_PORT="${HEADER_CHECK_PORT:-443}"
+HEADER_CHECK_HTTP_PORT="${HEADER_CHECK_HTTP_PORT:-80}"
+HEADER_CHECK_TIMEOUT="${HEADER_CHECK_TIMEOUT:-5}"
+HEADER_BASELINE="${HEADER_BASELINE:-strict-transport-security x-content-type-options x-frame-options referrer-policy permissions-policy}"
 BURST_PROBE_RE="${BURST_PROBE_RE:-(^/[.][A-Za-z]|[.](env|git|aws|npmrc|netrc|ssh)|[.](php|sql|bak|ini|ya?ml|toml|properties|log)([?]|\$)|credentials|secret|passwd|phpinfo|/proc/|[.][.]/|config)}"
 
 # Month to report (YYYY-MM). Default: the current month. All date arithmetic is GNU date.
@@ -198,7 +207,11 @@ generate_report() {
     | grep -v "snippet" \
     | grep -v "script/" \
     | grep -v "darktheme" \
+    | grep -v "useragent: zoraxy-forensic-headercheck/" \
     > "$FILTERED"
+    # The header check (platform status, HEADER_CHECK=1) is this script's own traffic: drop it everywhere, but say how much.
+    HC_SELF=$(grep -c "useragent: zoraxy-forensic-headercheck/" "$CURRENT_LOG")
+    [ "$HC_SELF" -gt 0 ] && echo "This script's own header-check requests, left out of every count below: $HC_SELF" && echo
 
     # Detect this host's own LAN IPv6 /48 fresh on every run (not hardcoded) -
     # SLAAC gives LAN devices real globally-routable IPv6 addresses (no NAT),
@@ -504,6 +517,82 @@ generate_report() {
     echo
 }
 
+# Rule host names, one per line: "host<TAB>file". Rule files are Zoraxy's indented JSON (one key per line); awk reads the domain,
+# the alias list and the Disabled flag, so no jq is needed. Disabled rules are left out.
+hc_rule_hosts() {
+    local f
+    for f in "$ZORAXY_DIR"/conf/proxy/*.config; do
+        [ -f "$f" ] || continue
+        awk -v file="$(basename "$f")" '
+            function val(l) { sub(/^[^:]*:[ \t]*/, "", l); gsub(/[",\[\] \t\r]/, "", l); return l }
+            /^ ? ?"Disabled"[ \t]*:/ { if (index($0, "true")) off = 1 }
+            /"RootOrMatchingDomain"[ \t]*:/ { h[++n] = val($0) }
+            /"MatchingDomainAlias"[ \t]*:/ { if ($0 ~ /\[[ \t]*$/) { inal = 1; next } if ($0 ~ /\[.*\]/) { x = $0; sub(/^[^\[]*\[/, "", x); sub(/\].*$/, "", x); gsub(/["  \t\r]/, "", x); m = split(x, a, ","); for (i = 1; i <= m; i++) if (a[i] != "") h[++n] = a[i] } next }
+            inal { if ($0 ~ /\]/) { inal = 0 } x = val($0); if (x != "") h[++n] = x }
+            END { if (off) exit; for (i = 1; i <= n; i++) print h[i] "\t" file }' "$f"
+    done
+}
+
+# One request, response headers only (lower case, CR removed, status line first). $1 host, $2 https|http.
+hc_fetch() {
+    local host="$1" scheme="$2" ua="zoraxy-forensic-headercheck/${SCRIPT_VERSION}" addr="$HEADER_CHECK_ADDR"
+    # The request is printed straight into the pipe: a $(...) copy would lose the final newline and the request would never end.
+    if [ "$scheme" = https ]; then
+        case "$addr" in *:*) addr="[$addr]" ;; esac
+        printf 'GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\nConnection: close\r\n\r\n' "$host" "$ua" \
+            | timeout "$HEADER_CHECK_TIMEOUT" openssl s_client -quiet -connect "$addr:$HEADER_CHECK_PORT" -servername "$host" 2>/dev/null
+    else
+        timeout "$HEADER_CHECK_TIMEOUT" bash -c 'exec 3<>"/dev/tcp/$1/$2" || exit 1
+            printf "GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\nConnection: close\r\n\r\n" "$3" "$4" >&3; cat <&3' \
+            _ "$HEADER_CHECK_ADDR" "$HEADER_CHECK_HTTP_PORT" "$host" "$ua" 2>/dev/null
+    fi 2>/dev/null | tr -d '\r' 2>/dev/null | sed '/^$/q' | tr 'A-Z' 'a-z'
+}
+
+header_check() {
+    echo "-----------------------------------------------"
+    echo " Security response headers (live, through this Zoraxy)"
+    echo "-----------------------------------------------"
+    if [ "$HEADER_CHECK" != "1" ]; then echo "  off (set HEADER_CHECK=1 to check every proxied host name; one GET / each)"; return 0; fi
+    if [ ! -d "$ZORAXY_DIR/conf/proxy" ]; then echo "  no rule folder at $ZORAXY_DIR/conf/proxy (set ZORAXY_DIR)"; return 0; fi
+    local HAVE_SSL=1; command -v openssl >/dev/null 2>&1 || HAVE_SSL=0
+    [ "$HAVE_SSL" -eq 0 ] && echo "  openssl not found: HTTPS cannot be checked, trying plain HTTP only"
+    local host hdrs scheme code miss b ver name n=0 nskip=0 ndead=0 nmiss=0 nver=0 nname=0 t0; t0=$(date +%s)
+    while IFS=$'\t' read -r host _; do
+        case "$host" in ""|*"*"*|*/*|*:*) nskip=$((nskip + 1)); continue ;; *.*) ;; *) nskip=$((nskip + 1)); continue ;; esac
+        if echo "$host" | grep -qE '^[0-9.]+$'; then nskip=$((nskip + 1)); continue; fi
+        n=$((n + 1)); scheme=https; hdrs=""
+        [ "$HAVE_SSL" -eq 1 ] && hdrs=$(hc_fetch "$host" https)
+        if ! echo "$hdrs" | head -1 | grep -q '^http/'; then scheme=http; hdrs=$(hc_fetch "$host" http); fi
+        code=$(echo "$hdrs" | head -1 | awk '{print $2}')
+        if [ -z "$code" ]; then printf '  %-40s no response\n' "$host"; ndead=$((ndead + 1)); continue; fi
+        miss=""
+        for b in $HEADER_BASELINE; do
+            [ "$b" = strict-transport-security ] && [ "$scheme" = http ] && continue
+            echo "$hdrs" | grep -q "^$b:" && continue
+            [ "$b" = x-frame-options ] && echo "$hdrs" | grep -q '^content-security-policy:.*frame-ancestors' && continue
+            miss="$miss $b"
+        done
+        # An empty Server or X-Powered-By value says nothing, so only headers with a value count as a banner.
+        ver=$(echo "$hdrs" | grep -E '^(server|x-powered-by): *[^ ]' | grep '[0-9]' | sed 's/: */=/' | tr '\n' ' ')
+        name=$(echo "$hdrs" | grep -E '^(server|x-powered-by): *[^ ]' | grep -v '[0-9]' | sed 's/: */=/' | tr '\n' ' ')
+        [ -n "$miss" ] && nmiss=$((nmiss + 1)); [ -n "$ver" ] && nver=$((nver + 1)); [ -n "$name" ] && nname=$((nname + 1))
+        if [ -n "$miss" ] || [ -n "$ver" ] || [ -n "$name" ]; then
+            printf '  %-40s %s %s%s%s%s\n' "$host" "$code" "$( [ "$scheme" = http ] && echo '(http) ')" "${miss:+missing:$miss  }" "${ver:+version banner: $ver }" "${name:+name banner: $name}"
+        fi
+    done < <(hc_rule_hosts | sort -u)
+    echo "  $n host names checked in $(( $(date +%s) - t0 )) s: $nmiss missing part of the baseline, $nver with a version banner, $nname with a name-only banner, $ndead no response"
+    [ "$nskip" -gt 0 ] && echo "  $nskip skipped (wildcard, address-only or path rules)"
+    if [ "$n" -gt 0 ] && [ "$ndead" -eq "$n" ]; then
+        b="$HEADER_CHECK_ADDR"; case "$b" in *:*) b="[$b]" ;; esac
+        echo "  nothing answered on ${b}:${HEADER_CHECK_PORT} (HTTPS) or ${b}:${HEADER_CHECK_HTTP_PORT} (plain HTTP):"
+        echo "  set HEADER_CHECK_ADDR, and HEADER_CHECK_PORT or HEADER_CHECK_HTTP_PORT to the ports Zoraxy listens on"
+    fi
+    [ "$n" -gt 0 ] && [ "$nmiss" -eq 0 ] && [ "$nver" -eq 0 ] && [ "$nname" -eq 0 ] && [ "$ndead" -eq 0 ] && echo "  every host name sends the baseline and no banner"
+    local stray; stray=$(find "$ZORAXY_DIR/conf/proxy" -maxdepth 1 -type f ! -name '*.config' -printf '%f\n' 2>/dev/null)
+    if [ -n "$stray" ]; then echo "  files in conf/proxy that are not rule files (old copies?):"; echo "$stray" | sed 's/^/    /'; fi
+    echo "  (the baseline is HEADER_BASELINE; a missing header is reported, not judged: some sites choose not to send one)"
+}
+
 # INTERNAL-ONLY platform status (second attachment). Facts the forensic report cannot show and that used to be gathered by hand:
 # certificates, restarts, the WAF plugin and the uptime checker. Deliberately a separate file so the forensic report can be shared
 # without it. It never reads the plugin's configuration file (that holds a credential): it uses the ban record, the journal and the
@@ -651,6 +740,8 @@ generate_platform_status() {
     else
         echo "  journalctl is not available"
     fi
+    echo
+    header_check
     echo
     echo "-----------------------------------------------"
     echo " End of platform status"
