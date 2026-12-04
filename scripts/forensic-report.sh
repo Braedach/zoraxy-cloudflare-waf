@@ -572,8 +572,9 @@ header_check() {
             [ "$b" = x-frame-options ] && echo "$hdrs" | grep -q '^content-security-policy:.*frame-ancestors' && continue
             miss="$miss $b"
         done
-        ver=$(echo "$hdrs" | grep -E '^(server|x-powered-by):' | grep '[0-9]' | sed 's/: */=/' | tr '\n' ' ')
-        name=$(echo "$hdrs" | grep -E '^(server|x-powered-by):' | grep -v '[0-9]' | sed 's/: */=/' | tr '\n' ' ')
+        # An empty Server or X-Powered-By value says nothing, so only headers with a value count as a banner.
+        ver=$(echo "$hdrs" | grep -E '^(server|x-powered-by): *[^ ]' | grep '[0-9]' | sed 's/: */=/' | tr '\n' ' ')
+        name=$(echo "$hdrs" | grep -E '^(server|x-powered-by): *[^ ]' | grep -v '[0-9]' | sed 's/: */=/' | tr '\n' ' ')
         [ -n "$miss" ] && nmiss=$((nmiss + 1)); [ -n "$ver" ] && nver=$((nver + 1)); [ -n "$name" ] && nname=$((nname + 1))
         if [ -n "$miss" ] || [ -n "$ver" ] || [ -n "$name" ]; then
             printf '  %-40s %s %s%s%s%s\n' "$host" "$code" "$( [ "$scheme" = http ] && echo '(http) ')" "${miss:+missing:$miss  }" "${ver:+version banner: $ver }" "${name:+name banner: $name}"
@@ -581,7 +582,11 @@ header_check() {
     done < <(hc_rule_hosts | sort -u)
     echo "  $n host names checked in $(( $(date +%s) - t0 )) s: $nmiss missing part of the baseline, $nver with a version banner, $nname with a name-only banner, $ndead no response"
     [ "$nskip" -gt 0 ] && echo "  $nskip skipped (wildcard, address-only or path rules)"
-    [ "$n" -gt 0 ] && [ "$ndead" -eq "$n" ] && echo "  nothing answered: is Zoraxy on ${HEADER_CHECK_ADDR}:${HEADER_CHECK_PORT}? Set HEADER_CHECK_ADDR and HEADER_CHECK_PORT"
+    if [ "$n" -gt 0 ] && [ "$ndead" -eq "$n" ]; then
+        b="$HEADER_CHECK_ADDR"; case "$b" in *:*) b="[$b]" ;; esac
+        echo "  nothing answered on ${b}:${HEADER_CHECK_PORT} (HTTPS) or ${b}:${HEADER_CHECK_HTTP_PORT} (plain HTTP):"
+        echo "  set HEADER_CHECK_ADDR, and HEADER_CHECK_PORT or HEADER_CHECK_HTTP_PORT to the ports Zoraxy listens on"
+    fi
     [ "$n" -gt 0 ] && [ "$nmiss" -eq 0 ] && [ "$nver" -eq 0 ] && [ "$nname" -eq 0 ] && [ "$ndead" -eq 0 ] && echo "  every host name sends the baseline and no banner"
     local stray; stray=$(find "$ZORAXY_DIR/conf/proxy" -maxdepth 1 -type f ! -name '*.config' -printf '%f\n' 2>/dev/null)
     if [ -n "$stray" ]; then echo "  files in conf/proxy that are not rule files (old copies?):"; echo "$stray" | sed 's/^/    /'; fi

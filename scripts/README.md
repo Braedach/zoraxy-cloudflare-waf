@@ -44,7 +44,14 @@ is shown. Wildcard, address-only and path rules are skipped and counted; files i
 **Off by default**, because it sends traffic: one request per host name, every run. Zoraxy logs those requests like any other, so they
 carry their own user agent (`zoraxy-forensic-headercheck/<version>`) and the report drops them from every count, saying how many. It
 needs no extra tools: rule files are read with awk and requests are made with `openssl s_client` (plain HTTP with bash if HTTPS does
-not answer). If nothing answers, the section says so and names the two settings to change.
+not answer). If nothing answers, the section says so and names the settings to change.
+
+- **Plain HTTP only:** no setting is needed when Zoraxy listens on port 80; on another port set `HEADER_CHECK_HTTP_PORT`. HSTS is not
+  expected over plain HTTP, and those lines are marked `(http)`.
+- **IPv6:** `HEADER_CHECK_ADDR=::1` (or any address Zoraxy listens on) works for HTTPS and plain HTTP.
+- **Zoraxy in Docker:** run the script on the host with `ZORAXY_DIR` set to the folder mounted at `/opt/zoraxy/config/`, and the
+  default address and ports when 80 and 443 are published. Zoraxy then logs the requests from the Docker bridge address rather than
+  `127.0.0.1`; they are still left out, because they are recognised by their user agent.
 
 ## Install
 
