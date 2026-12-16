@@ -3,6 +3,7 @@
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
 ## Unreleased (scripts only; no plugin change)
+- `scripts/forensic-report.sh` v2.12.1: platform status gains a **key** column under TLS certificates (RSA-2048, EC P-384, ...). From Zoraxy 3.3.6 the ACME default key type is ECDSA P-384 (upstream PR #1414) and older certificates switch at their next renewal; the column shows which have switched. "Release installed" now prefers `.zoraxy-release-tag` next to the Zoraxy binary (written by the proxy updater from setup-lxc-proxy 3.6.4), with the updater log as fallback.
 - `scripts/forensic-report.sh` v2.12.0 (public edition): a new **Request Bursts from External Addresses** section, so a scripted sweep that Zoraxy served and proxied no longer disappears between the attack tables (it is one row: requests in the busiest window, proxied versus refused, probe-like paths, main target); plugin stops by Zoraxy are counted apart from plugin crashes; a target that was already offline at the start of the month gets its true start from the previous month's journal; the month, log and report directories and the recipient are configurable (`FORENSIC_MONTH`, `BURST_*`). The report is otherwise unchanged: run on the same real logs, the public and the maintainer's own editions give the same report apart from site-specific defaults. `scripts/README.md` updated.
 
 ## 0.4.0 — 2026-11-11 (tested as release candidate rc2; see `docs/UPGRADING-0.4.0.md`)
