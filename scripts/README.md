@@ -21,7 +21,7 @@ Version 2.13.0. MIT licence, like the rest of the repository.
 | Exploit and probe attempts | The first and last 30 matching lines; the log has the rest. |
 | Request bursts from external addresses | One row per outside address that sent 20 or more requests in 10 seconds, **whatever Zoraxy did with them**: requests in the busiest window, when, how many were proxied and how many refused, distinct paths, how many look like probes, main target and commonest status. A scripted sweep that Zoraxy served and proxied appears in no attack table above (those list only refused requests); here it is one row. Ordered by probe-like paths, then size; a browser loading a page is a burst with few probe-like paths. |
 
-The script also writes `platform-status-<timestamp>.txt` for **you only**: TLS certificate expiry, when each certificate was last renewed and the
+The script also writes `platform-status-<timestamp>.txt` for **you only**: TLS certificate expiry and key type (RSA-2048, EC P-384, ...), when each certificate was last renewed and the
 last 30 days' successful renewals (with the last week's failures), Zoraxy restarts, the WAF plugin's health (process and binary hash, version, ban record,
 bans this month by source and detector, expiry actions, errors, last heartbeat, and how many times Zoraxy stopped the plugin, counted apart from real crashes: the weekly update and reboots log a "fatal error ... signal: terminated" line for each plugin, which is the shutdown signal and not a fault), gaps in the uptime checker (a long gap is printed as one range), and the
 **monitored-target outages**: each period this month in which Zoraxy's uptime monitor saw a proxied target offline for ten minutes or more, with when it

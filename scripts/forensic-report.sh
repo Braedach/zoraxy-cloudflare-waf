@@ -72,9 +72,19 @@
 #     certificates) or bash for plain HTTP (no curl). Without openssl the section says so and the rest runs.
 #   - Unchanged with HEADER_CHECK unset: every section, number and file name, the mail format and the cron line.
 #
+# Key Changes in v2.12.1:
+#   - Added (platform status): a "key" column in TLS certificates: the public key type of each certificate (RSA-2048, EC P-384, ...).
+#     Why: from Zoraxy 3.3.6 the ACME default is ECDSA P-384 instead of RSA-2048 (upstream PR #1414), and certificates issued
+#     earlier switch at their next renewal. The column shows which certificates have switched.
+#   - Changed: "Release installed" prefers $ZORAXY_DIR/.zoraxy-release-tag, which the proxy updater writes from setup-lxc-proxy 3.6.4
+#     (zoraxy-update.sh 1.3.0); the updater log is still the fallback.
+#   - Unchanged: every other section and number.
+#
 # Version history (short; the full history is in the repository's git log)
 #   2.13.0  optional security response header check in the platform status (off by default; no jq or curl); its own
 #           requests are dropped from the report's counts.
+#   2.12.1  platform status: TLS certificates gain a key type column (Zoraxy 3.3.6 moves ACME to ECDSA P-384);
+#           "Release installed" reads the proxy updater's .zoraxy-release-tag first.
 #   2.12.0  new "Request Bursts from External Addresses" section (scripted sweeps that Zoraxy served and proxied now show up);
 #           plugin stops counted apart from plugin crashes; a target already offline at the start of the month is looked up
 #           in the previous month's journal; the month, log and report directories and the recipient are configurable.
@@ -161,8 +171,11 @@ CURRENT_LOG="$LOGDIR/zr_$(date -d "$MONTH_START" '+%Y-%-m').log"
 ZORAXY_BIN="${ZORAXY_BIN:-$(command -v zoraxy 2>/dev/null || echo /srv/zoraxy/zoraxy)}"
 ZORAXY_VERSION_OUT="$(timeout 10 "$ZORAXY_BIN" --version 2>&1 | head -1)"
 [ -n "$ZORAXY_VERSION_OUT" ] || ZORAXY_VERSION_OUT="unavailable ($ZORAXY_BIN --version gave no output)"
-ZORAXY_INSTALLED_TAG="$(grep -oP 'update to \Kv[0-9][^ ]*(?= complete)' /var/log/zoraxy-update.log 2>/dev/null | tail -1)"
-[ -n "$ZORAXY_INSTALLED_TAG" ] || ZORAXY_INSTALLED_TAG="unknown (not found in /var/log/zoraxy-update.log)"
+# Newer updaters also record the tag in .zoraxy-release-tag next to the binary; that file wins when present.
+ZORAXY_TAG_FILE="$(dirname "$ZORAXY_BIN")/.zoraxy-release-tag"
+ZORAXY_INSTALLED_TAG="$(head -1 "$ZORAXY_TAG_FILE" 2>/dev/null | grep -oE '^v[0-9][^ ]*')"
+[ -n "$ZORAXY_INSTALLED_TAG" ] || ZORAXY_INSTALLED_TAG="$(grep -oP 'update to \Kv[0-9][^ ]*(?= complete)' /var/log/zoraxy-update.log 2>/dev/null | tail -1)"
+[ -n "$ZORAXY_INSTALLED_TAG" ] || ZORAXY_INSTALLED_TAG="unknown (not found in $ZORAXY_TAG_FILE or /var/log/zoraxy-update.log)"
 
 # Script version from this file's own header (single source of truth; a literal here had to be bumped by hand each release).
 SCRIPT_VERSION="$(sed -n 's/^# Version: *//p' "$0" 2>/dev/null | head -1)"
@@ -629,8 +642,8 @@ generate_platform_status() {
     echo "-----------------------------------------------"
     echo " TLS certificates (Zoraxy)"
     echo "-----------------------------------------------"
-    printf '  %-34s %-26s %-10s %s\n' "certificate" "expires" "days left" "file last changed (renewal time)"
-    local f subj end secs days now chg; now=$(date +%s)
+    printf '  %-34s %-10s %-26s %-10s %s\n' "certificate" "key" "expires" "days left" "file last changed (renewal time)"
+    local f subj key end secs days now chg; now=$(date +%s)
     for f in $ZORAXY_DIR/conf/certs/*.pem; do
         [ -f "$f" ] || continue
         subj=$(openssl x509 -noout -subject -in "$f" 2>/dev/null | sed 's/.*CN *= *//')
@@ -638,7 +651,18 @@ generate_platform_status() {
         [ -n "$end" ] || continue
         secs=$(date -d "$end" +%s 2>/dev/null || echo 0); days=$(( (secs - now) / 86400 ))
         chg=$(date -r "$f" '+%Y-%m-%d %H:%M' 2>/dev/null || echo unknown)
-        printf '  %-34s %-26s %-10s %s\n' "$subj" "$end" "$days" "$chg"
+        # Public key type: RSA-<bits>, EC <curve>, or the algorithm name openssl prints (e.g. ML-DSA).
+        key=$(openssl x509 -noout -text -in "$f" 2>/dev/null | awk '
+            /Public Key Algorithm:/ && !a { a = $NF }
+            /Public-Key: \(/ && !b { b = $2; gsub(/[()]/, "", b) }
+            /NIST CURVE:/ && !c { c = $NF }
+            END {
+                if (a == "rsaEncryption") print "RSA-" b
+                else if (a == "id-ecPublicKey") print "EC " (c != "" ? c : b "-bit")
+                else if (a != "") print a
+                else print "unknown"
+            }')
+        printf '  %-34s %-10s %-26s %-10s %s\n' "$subj" "$key" "$end" "$days" "$chg"
     done
     if [ "$HAVE_J" -eq 1 ]; then
         echo "Renewal results, 7 days to ${REF_END% *} (journal [cert-renew]):"
