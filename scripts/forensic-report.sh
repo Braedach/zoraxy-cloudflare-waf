@@ -116,13 +116,13 @@ OFFLINE_MIN_MINUTES="${OFFLINE_MIN_MINUTES:-10}"
 PLUGIN_DIR="${PLUGIN_DIR:-$ZORAXY_DIR/plugins/com.braedach.zoraxy.cloudflarewaf}"
 BURST_MIN_REQUESTS="${BURST_MIN_REQUESTS:-20}"
 BURST_WINDOW_SECONDS="${BURST_WINDOW_SECONDS:-10}"
-# Paths a legitimate visitor does not ask for: dotfiles and tool folders, secret and config files, framework disclosures, traversal.
 HEADER_CHECK="${HEADER_CHECK:-0}"
 HEADER_CHECK_ADDR="${HEADER_CHECK_ADDR:-127.0.0.1}"
 HEADER_CHECK_PORT="${HEADER_CHECK_PORT:-443}"
 HEADER_CHECK_HTTP_PORT="${HEADER_CHECK_HTTP_PORT:-80}"
 HEADER_CHECK_TIMEOUT="${HEADER_CHECK_TIMEOUT:-5}"
 HEADER_BASELINE="${HEADER_BASELINE:-strict-transport-security x-content-type-options x-frame-options referrer-policy permissions-policy}"
+# Paths a legitimate visitor does not ask for: dotfiles and tool folders, secret and config files, framework disclosures, traversal.
 BURST_PROBE_RE="${BURST_PROBE_RE:-(^/[.][A-Za-z]|[.](env|git|aws|npmrc|netrc|ssh)|[.](php|sql|bak|ini|ya?ml|toml|properties|log)([?]|\$)|credentials|secret|passwd|phpinfo|/proc/|[.][.]/|config)}"
 
 # Month to report (YYYY-MM). Default: the current month. All date arithmetic is GNU date.
