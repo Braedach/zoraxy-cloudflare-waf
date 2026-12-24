@@ -3,8 +3,9 @@
 
   python3 sweep.py --zoraxy /path/to/zoraxy --fakecf /path/to/fakecf old=/path/to/bench-binary new=/path/to/bench-binary
 
-Self-contained and unprivileged: for every plugin binary it starts a private Zoraxy in a temporary directory, on loopback ports
-only, with a simulated Cloudflare and a small backend. It does not touch an installed Zoraxy. The plugin binaries must be bench
+Self-contained and unprivileged: for every plugin binary it starts a private Zoraxy in a temporary directory, with a
+simulated Cloudflare and a small backend. Its admin page is on loopback; its proxy port (18080) may be reachable from the network
+while the test runs. It does not touch an installed Zoraxy. The plugin binaries must be bench
 builds (see testbench/README.md), never a release: a release would try to reach the real Cloudflare API.
 
 Scenarios (130 requests in 4 s per scanner, a new address each, sent through Zoraxy with a forwarding header):
