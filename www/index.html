@@ -31,6 +31,7 @@
   .result-skipped-list-full { color: #b00; font-weight: 600; }
   .result-error { color: #b00; font-weight: 600; }
   .result-partial { color: #a66a00; font-weight: 600; }
+  .result-synced { color: #1a5c31; }
   .result-expired { color: #888; }
   .zrule { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.45rem 0; }
   .zrule label { margin: 0; }
@@ -109,8 +110,10 @@
       <em>Detection thresholds</em>). Matching is on the request path, ignoring case; <code>/.well-known/</code> never matches.</li>
     <li>Private, loopback, link-local and Cloudflare's own addresses are never blocked. An IP already actioned is skipped until the
       <em>re-block cooldown</em> passes (default 24 hours).</li>
-    <li><strong>Two layers, independent:</strong> Cloudflare's edge (primary) and, optionally, Zoraxy's own blacklist. If one layer fails
-      and the other works the action shows as <em>partial</em>, and the failing layer's reason is in the Detail column. With <em>Also ban
+    <li><strong>Two layers, independent:</strong> Cloudflare's edge (primary) and, optionally, Zoraxy's own blacklist. The ban in Zoraxy is made
+      at once; the Cloudflare block follows in the background. If one layer fails and the other works the action shows as <em>partial</em>, and
+      the failing layer's reason is in the Detail column. A block Cloudflare did not take is retried until it does, and then shows as
+      <em>synced</em>. With <em>Also ban
       in Zoraxy</em> ticked the plugin can run without Cloudflare credentials (Zoraxy layer only).</li>
     <li><strong>Blocks expire</strong> after the number of days you set (default 14; 0 keeps them forever), in both layers. The check runs
       hourly while live, removes at most 200 entries a run, and only removes entries this plugin created.</li>

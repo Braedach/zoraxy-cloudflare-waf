@@ -31,7 +31,7 @@ type Action struct {
 	IP     string    `json:"ip"`
 	Reason string    `json:"reason"`
 	Source string    `json:"source"`
-	Result string    `json:"result"` // "blocked" | "partial" | "dry-run" | "expired" | "skipped-disabled" | "skipped-duplicate" | "skipped-invalid-ip" | "skipped-list-full" | "error"
+	Result string    `json:"result"` // "blocked" | "partial" | "synced" | "dry-run" | "expired" | "skipped-disabled" | "skipped-duplicate" | "skipped-invalid-ip" | "skipped-list-full" | "error"
 	Detail string    `json:"detail,omitempty"`
 }
 
@@ -60,6 +60,7 @@ type Deps struct {
 	NewZoraxyClient     func() (*zoraxy.Client, bool) // ok=false if the plugin has no Zoraxy API key
 	Bans                *BanStore                     // what the plugin banned in Zoraxy, and when (for expiry)
 	History             *HistoryStore                 // optional: persists the action history so it survives a restart
+	PendingFile         string                        // where blocks waiting for Cloudflare are kept ("" = memory only)
 }
 
 type Blocker struct {
@@ -70,9 +71,13 @@ type Blocker struct {
 	seen    map[string]time.Time // ip -> last actioned time, for dedup
 	history []Action             // ring buffer, newest last
 
-	// cfMu serialises the live Cloudflare section (ensure list -> ensure rule -> add IP). Detectors call
-	// Submit concurrently; without this two first-ever blocks could both create the WAF rule.
+	// cfMu serialises the live Cloudflare section (ensure list -> ensure rule -> add IP) between the queue's worker and expiry;
+	// without it two first-ever blocks could both create the WAF rule. zxMu does the same for Zoraxy's blacklist. They are
+	// separate on purpose, and nothing may wait for Cloudflare while holding zxMu: that is what keeps a Zoraxy ban fast.
 	cfMu sync.Mutex
+	zxMu sync.Mutex
+
+	queue *cfQueue // blocks on their way to Cloudflare
 }
 
 const historyLimit = 200
@@ -82,6 +87,7 @@ func New(deps Deps, checker *ipfilter.Checker) *Blocker {
 		deps:    deps,
 		checker: checker,
 		seen:    make(map[string]time.Time),
+		queue:   loadCFQueue(deps.PendingFile),
 	}
 	if deps.History != nil {
 		// Restore the recent history from disk. Only the display buffer is restored: dedup state (seen) starts empty, so a
@@ -173,8 +179,9 @@ func (b *Blocker) expiryDays() int {
 	return b.deps.GetExpiryDays()
 }
 
-// Submit evaluates one candidate and, if warranted, blocks it in every enabled layer. Safe to call
-// concurrently from multiple detectors.
+// Submit evaluates one candidate and, if warranted, bans it in Zoraxy at once and queues the Cloudflare block, which
+// RunCloudflare makes in the background. The action is recorded when Cloudflare has answered. Safe to call concurrently
+// from multiple detectors.
 func (b *Blocker) Submit(ctx context.Context, c Candidate) {
 	now := time.Now()
 	action := Action{Time: now, IP: c.IP, Reason: c.Reason, Source: c.Source}
@@ -216,16 +223,13 @@ func (b *Blocker) Submit(ctx context.Context, c Candidate) {
 		return
 	}
 
-	b.cfMu.Lock()
-	defer b.cfMu.Unlock()
-
-	cf := b.blockAtCloudflare(ctx, normalizedIP, c)
-	zx := layerResult{state: layerOff}
+	job := &cfJob{IP: normalizedIP, Reason: c.Reason, Source: c.Source, Time: now, ZoraxyState: layerOff}
 	if b.zoraxyEnabled() {
-		zx = b.banInZoraxy(ctx, normalizedIP, c, now)
+		// Not the caller's context: Zoraxy's event call ends as soon as it is answered, and that must not cancel a ban.
+		zx, rules := b.banInZoraxy(context.WithoutCancel(ctx), normalizedIP, c, now)
+		job.ZoraxyState, job.ZoraxyDetail, job.ZoraxyRules = zx.state, zx.detail, rules
 	}
-	action.Result, action.Detail = combine(cf, zx)
-	b.record(action)
+	b.queue.add(job)
 }
 
 // combine turns the two layers' outcomes into one action result. With Zoraxy banning off it reproduces the
@@ -273,49 +277,63 @@ func orOK(s string) string {
 }
 
 // banInZoraxy adds the IP to the blacklist of every selected Zoraxy access rule and remembers it for expiry.
-// Caller holds cfMu (which also serialises Zoraxy calls).
-func (b *Blocker) banInZoraxy(ctx context.Context, ip string, c Candidate, now time.Time) layerResult {
+// It also returns the rules that now hold the ban.
+func (b *Blocker) banInZoraxy(ctx context.Context, ip string, c Candidate, now time.Time) (layerResult, []string) {
+	b.zxMu.Lock()
+	defer b.zxMu.Unlock()
 	if b.deps.NewZoraxyClient == nil {
-		return layerResult{state: layerFailed, detail: "Zoraxy API not available"}
+		return layerResult{state: layerFailed, detail: "Zoraxy API not available"}, nil
 	}
 	zc, ok := b.deps.NewZoraxyClient()
 	if !ok {
-		return layerResult{state: layerFailed, detail: "Zoraxy API not available (the plugin has no API key - restart Zoraxy so it issues one after the permissions are granted)"}
+		return layerResult{state: layerFailed, detail: "Zoraxy API not available (the plugin has no API key - restart Zoraxy so it issues one after the permissions are granted)"}, nil
 	}
 	rules := b.zoraxyRules()
 	if len(rules) == 0 {
-		return layerResult{state: layerFailed, detail: "no Zoraxy access rule selected"}
+		return layerResult{state: layerFailed, detail: "no Zoraxy access rule selected"}, nil
 	}
 
+	comment := "zoraxy-cloudflare-waf: " + c.Reason
+	var okRules []string
+	errs := map[string]error{}
+	for _, id := range rules {
+		if err := zc.BanIP(ctx, id, ip, comment); err != nil {
+			errs[id] = err
+			continue
+		}
+		okRules = append(okRules, id)
+	}
+	if len(okRules) > 0 {
+		log.Printf("ban: %s banned in %d Zoraxy access rule(s) %d ms after detection", ip, len(okRules), time.Since(now).Milliseconds())
+	}
+
+	if len(okRules) > 0 && b.deps.Bans != nil {
+		if err := b.deps.Bans.Record(ip, okRules, now); err != nil {
+			log.Printf("block %s: could not record the Zoraxy ban for expiry: %v", ip, err)
+		}
+	}
+
+	// Only now, with the ban in place, look up the rules for their names and for a blacklist that is switched off.
 	names := map[string]zoraxy.AccessRule{}
 	if all, err := zc.ListAccessRules(ctx); err != nil {
-		log.Printf("block %s: could not list Zoraxy access rules (banning anyway): %v", ip, err)
+		log.Printf("block %s: could not list Zoraxy access rules: %v", ip, err)
 	} else {
 		for _, r := range all {
 			names[r.ID] = r
 		}
 	}
 
-	comment := "zoraxy-cloudflare-waf: " + c.Reason
-	var okRules, failures, notes []string
+	var failures, notes []string
 	for _, id := range rules {
 		label := id
-		if r, known := names[id]; known && r.Name != "" {
+		r, known := names[id]
+		if known && r.Name != "" {
 			label = r.Name
 		}
-		if err := zc.BanIP(ctx, id, ip, comment); err != nil {
+		if err := errs[id]; err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", label, err))
-			continue
-		}
-		okRules = append(okRules, id)
-		if r, known := names[id]; known && !r.BlacklistEnabled {
+		} else if known && !r.BlacklistEnabled {
 			notes = append(notes, fmt.Sprintf("rule %q has its blacklist switched OFF - the ban has no effect until you enable it", label))
-		}
-	}
-
-	if len(okRules) > 0 && b.deps.Bans != nil {
-		if err := b.deps.Bans.Record(ip, okRules, now); err != nil {
-			log.Printf("block %s: could not record the Zoraxy ban for expiry: %v", ip, err)
 		}
 	}
 
@@ -326,9 +344,9 @@ func (b *Blocker) banInZoraxy(ctx context.Context, ip string, c Candidate, now t
 	detail = append(detail, notes...)
 	detail = append(detail, failures...)
 	if len(failures) > 0 {
-		return layerResult{state: layerFailed, detail: strings.Join(detail, "; ")}
+		return layerResult{state: layerFailed, detail: strings.Join(detail, "; ")}, okRules
 	}
-	return layerResult{state: layerOK, detail: strings.Join(detail, "; ")}
+	return layerResult{state: layerOK, detail: strings.Join(detail, "; ")}, okRules
 }
 
 // Pruning removes what this plugin blocked long enough ago. Bounded per run so a surprise (say, a mis-set expiry)
@@ -348,11 +366,10 @@ func (b *Blocker) PruneExpired(ctx context.Context, now time.Time) {
 	}
 	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
 
-	b.cfMu.Lock()
-	defer b.cfMu.Unlock()
-
 	var removed []string
+	b.cfMu.Lock()
 	removed = append(removed, b.pruneCloudflare(ctx, cutoff, days)...)
+	b.cfMu.Unlock()
 	removed = append(removed, b.pruneZoraxy(ctx, cutoff, days)...)
 	// An address held in both layers is reported once: the action counts and lists distinct addresses.
 	removed = uniqueInOrder(removed)
@@ -472,20 +489,7 @@ func (b *Blocker) pruneZoraxy(ctx context.Context, cutoff time.Time, days int) [
 	}
 	var removed []string
 	for _, ip := range ips {
-		var done []string
-		for _, rule := range recs[ip].Rules {
-			if err := zc.UnbanIP(ctx, rule, ip); err != nil {
-				log.Printf("expiry: zoraxy: unban %s in %q: %v (kept, will retry)", ip, rule, err)
-				continue
-			}
-			done = append(done, rule)
-		}
-		if len(done) > 0 {
-			if err := b.deps.Bans.Resolve(ip, done); err != nil {
-				log.Printf("expiry: zoraxy: recording removal of %s: %v", ip, err)
-			}
-		}
-		if len(done) == len(recs[ip].Rules) {
+		if b.unbanExpired(ctx, zc, ip, recs[ip], cutoff) {
 			removed = append(removed, ip)
 		}
 	}
@@ -493,6 +497,30 @@ func (b *Blocker) pruneZoraxy(ctx context.Context, cutoff time.Time, days int) [
 		log.Printf("expiry: removed %d Zoraxy ban(s) older than %d days", len(removed), days)
 	}
 	return removed
+}
+
+// unbanExpired lifts one expired ban and reports whether every rule let go of it. It holds zxMu for this one address only, so a
+// new ban never waits for a whole expiry run.
+func (b *Blocker) unbanExpired(ctx context.Context, zc *zoraxy.Client, ip string, rec BanRecord, cutoff time.Time) bool {
+	b.zxMu.Lock()
+	defer b.zxMu.Unlock()
+	if !b.deps.Bans.StillOlder(ip, cutoff) {
+		return false // banned again since the list of expired bans was made
+	}
+	var done []string
+	for _, rule := range rec.Rules {
+		if err := zc.UnbanIP(ctx, rule, ip); err != nil {
+			log.Printf("expiry: zoraxy: unban %s in %q: %v (kept, will retry)", ip, rule, err)
+			continue
+		}
+		done = append(done, rule)
+	}
+	if len(done) > 0 {
+		if err := b.deps.Bans.Resolve(ip, done); err != nil {
+			log.Printf("expiry: zoraxy: recording removal of %s: %v", ip, err)
+		}
+	}
+	return len(done) == len(rec.Rules)
 }
 
 func firstNonEmpty(vals ...string) string {

@@ -95,6 +95,14 @@ func (s *BanStore) Older(cutoff time.Time) (ips []string, recs map[string]BanRec
 	return ips, recs
 }
 
+// StillOlder reports whether ip is on record with a ban from before cutoff.
+func (s *BanStore) StillOlder(ip string, cutoff time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.m[ip]
+	return ok && rec.BannedAt.Before(cutoff)
+}
+
 // Resolve marks rules as no longer banned for ip; the record is dropped when none remain.
 func (s *BanStore) Resolve(ip string, removed []string) error {
 	s.mu.Lock()
