@@ -10,8 +10,8 @@ blocks expire automatically.
 
 - **What it is:** a Zoraxy plugin that turns scanner behaviour in Zoraxy's own access log into automatic bans at Cloudflare's edge, with an optional second layer in Zoraxy's blacklist. Bans expire; it ships in dry-run.
 - **Who it is for:** anyone publishing services through Zoraxy and Cloudflare (the Free plan is enough) who wants scanners stopped in seconds without hand-copying addresses.
-- **Status:** v0.5.0 (24 December 2026), running in production since 21 September 2026 (v0.4.0 on the author's proxy since 11 November 2026, upgraded from the tested release candidate rc2), 129 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
-- **New in v0.5.0:** the ban in Zoraxy is made at once instead of after the Cloudflare calls, and a block Cloudflare did not take is retried until it does. Replaying 20 real sweeps (1,510 requests), 286 requests came before the ban instead of 1,110. No settings change.
+- **Status:** v0.5.0 (24 December 2026), running in production since 21 September 2026 (v0.5.0 on the author's proxy since 24 December 2026), 129 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
+- **New in v0.5.0:** the ban in Zoraxy is made at once instead of after the Cloudflare calls, and a block Cloudflare did not take is retried until it does. Replaying 20 real sweeps (1,510 requests) on a test bench with a simulated Cloudflare, 286 requests came before the ban instead of 1,110. No settings change.
 - **New in v0.4.0** (details, mitigation and rollback: [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)):
   - **Several Cloudflare accounts and domains:** up to three accounts and fifteen domains (a Cloudflare *zone* is one domain), each account with its own token, list, rule name and block action; one failing account never stops the others. A single-account setup is unchanged.
   - **Catches the quiet scanners.** Some scanners stay under any error threshold: a short sweep of known exploit paths never produces 30 errors in a minute. v0.4.0 adds three families of paths that only scanners ask for (known exploit endpoints, PHP diagnostics pages, hosting-panel and debug endpoints), chosen from seven months of real traffic, so these sweeps are banned on the first request.
@@ -379,21 +379,26 @@ only*, **including for the Default rule**). See [Zoraxy's own blacklist](#zoraxy
 **The plugin doesn't appear in Zoraxy.** The executable must be named exactly like its folder, and Zoraxy reads the plugins folder
 at startup — restart it after copying a plugin in by hand.
 
-**A legitimate visitor was blocked.** Remove the IP from the Cloudflare list (and from the access rule's blacklist if the Zoraxy
-layer is on). There is no unblock button in the plugin yet. Detection is deliberately narrow — see
+**An action shows `partial`.** One layer took the block and the other did not; the Detail column says which and why. If Cloudflare is the one that failed,
+v0.5.0 and later retry it by themselves and a `synced` action appears once it works. If none does, fix the cause named there (usually the token, the
+list quota or the rule name) and press **Test Connection**; the waiting blocks follow within 30 minutes. While blocks wait, the journal carries a
+`cloudflare queue: N block(s) waiting` line, at most once a day.
+
+**A legitimate visitor was blocked.** Remove the IP from the Cloudflare list (and from the blacklist of every selected access rule if the Zoraxy
+layer is on; that also cancels a Cloudflare block still waiting to be retried). There is no unblock button in the plugin yet. Detection is deliberately narrow — see
 [How it works](#how-it-works) for exactly what triggers a block.
 
 ## Compatibility
 
 - **Zoraxy:** 3.3.4 or newer. Used in production on 3.3.4, 3.3.5 and the 3.3.5 release candidates 2, 3 and 4 (linux/amd64), including
-  across Zoraxy's own self-updates.
+  across Zoraxy's own self-updates. v0.5.0 was also run on 3.3.6 on a test bench.
 - **Cloudflare:** any plan that has custom WAF rules and account IP lists. The Free plan works; its limits (five custom rules per zone,
   a small list quota) are described [above](#cloudflare-limits-and-how-this-plugin-manages-them).
 - **Architectures:** see [Setup](#setup).
 
 ## Upgrading
 
-Your settings (`cloudflarewaf.json`) and the ban record (`zoraxy_bans.json`) live next to the binary and are **not** touched by an upgrade.
+Your settings (`cloudflarewaf.json`), the ban record (`zoraxy_bans.json`) and any blocks still waiting for Cloudflare (`cloudflare_pending.json`, from v0.5.0) live next to the binary and are **not** touched by an upgrade.
 
 1. Read the [changelog](CHANGELOG.md) for anything that needs your attention.
 2. Download the new binary and `SHA256SUMS` and verify them exactly as in [Setup](#setup).
@@ -421,9 +426,10 @@ Your settings (`cloudflarewaf.json`) and the ban record (`zoraxy_bans.json`) liv
 3. **The places a ban lives agree.** For the addresses the plugin banned, three counts should match: the Cloudflare IP list (Cloudflare
    dashboard, Manage Account, Configurations, Lists), the plugin's ban record (`python3 -c 'import json; print(len(json.load(open("zoraxy_bans.json"))))'`),
    and the blacklist of each Zoraxy access rule you selected (Zoraxy UI, Access Rules). No private or loopback address should be on the list.
-   A mismatch means one layer failed; the journal line for that ban says which.
+   From v0.5.0 the Cloudflare list can be briefly behind, because its block follows in the background. A longer mismatch means one layer failed: look
+   for `partial` in the journal line for that ban, and for blocks still waiting in `cloudflare_pending.json` (`[]`, or no file, means none).
 4. **A harmless end-to-end test.** Request a path no real client asks for, for example `/.git/config`, from an address you do not mind banning
-   (not your own), then look for an `action: blocked` line. Remove the test address afterwards (see [Troubleshooting](#troubleshooting)).
+   (not your own), then look for an `action: blocked` line. With the Zoraxy layer on, a `ban: … ms after detection` line comes first (from v0.5.0). Remove the test address afterwards (see [Troubleshooting](#troubleshooting)).
 
 ## Uninstalling and cleaning up
 
@@ -481,6 +487,10 @@ v0.3.0 predates the release build recipe and will not match.
 
 ## Status
 
+**v0.5.0 — released 24 December 2026, and live on the author's production proxy the same day.** Zoraxy was restarted once (about 2 seconds of downtime); all 35 proxied
+host names returned the same status as before, the 69 existing bans were kept and there were no errors. The faster ban has been measured on test benches only (figures in
+[docs/TESTING.md](docs/TESTING.md)); a real ban has not been timed in production yet, so the production times below are from earlier versions.
+
 **v0.4.0 — released 11 November 2026, and live on the author's production proxy the same day: the tested release candidate rc2 became v0.4.0 on the maintainer's own proxy (from v0.3.5, by the steps in the upgrade guide). All 35 proxied host names and aliases (10 of them aliases) returned the same status as before, none slower than a second; the 39 existing bans and 148 history entries were restored; the new families were seen detecting live in the journal; no errors.** (adds several accounts and domains, three more scanner-path families, switches and a never-ban list, a 0.5 s poll; v0.3.5, 11 November 2026, added the agent-config and CI probe families, root-anchored; v0.3.4, 26 October 2026, corrected the settings-page help text only; the persistent action history, new in v0.3.3, was deployed on 21 October 2026; the results below are from v0.3.0 to v0.3.3 unless stated). Both layers have been running on a live proxy (Zoraxy behind a Cloudflare tunnel) since
 2026-09-21, the Zoraxy-blacklist layer since 2026-09-22.
 
@@ -519,7 +529,7 @@ from the Cloudflare list and from Zoraxy's blacklist together, with no errors. O
 (v0.3.0 logged an address removed from both layers twice and counted it twice, e.g. `ip=2 IP(s)` for one address; v0.3.1
 reports each address once. The removals themselves were always correct.)
 
-**Not implemented:** a manual "unblock this IP" button, more than one Cloudflare zone per plugin instance, and additional pattern sources
+**Not implemented:** a manual "unblock this IP" button, and additional pattern sources
 (for example fail2ban filter rules).
 
 ## Development

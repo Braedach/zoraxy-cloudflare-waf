@@ -1,6 +1,6 @@
 # Test bench for release candidates and releases
 
-Development tooling, never shipped. It lets a release be proven end to end on a **throwaway** Zoraxy with a **simulated** Cloudflare before it goes near a real proxy. It was used to prove v0.4.0.
+Development tooling, never shipped. It lets a release be proven end to end on a **throwaway** Zoraxy with a **simulated** Cloudflare before it goes near a real proxy. It was used to prove v0.4.0 and to measure the faster ban in v0.5.0.
 
 - `fakecf/` is a small fake of the parts of the Cloudflare API the plugin uses, with several accounts, zones, list quotas and rule slots, and a control endpoint to make an account fail (see its header).
 - `scripts/` holds the scenarios and helpers. They assume a Linux host with a throwaway Zoraxy installed as the systemd service `zoraxy-test` in `/srv/zoraxy`, the plugin in `/srv/zoraxy/plugins/com.braedach.zoraxy.cloudflarewaf`, and `fakecf` listening on `127.0.0.1:9100`.

@@ -2,6 +2,10 @@
 
 This guide covers what v0.4.0 changes, how to install it, how to **mitigate** a problem without going back, how to **roll back**, and what was tested. Read "Is it a breaking change?" first.
 
+> **Going to v0.5.0 (24 December 2026)?** Follow the same install and rollback steps, with `v0.5.0` in the two download addresses and `0.5.0` in the backup names. There are no new settings and nothing to migrate, so
+> steps 5 and 6 of "Install" are not needed if you already run v0.4.0. What changes: the ban in Zoraxy is made before the Cloudflare calls, and a block Cloudflare did not take is retried in the background
+> (see the [changelog](../CHANGELOG.md)). Waiting blocks are kept in `cloudflare_pending.json`; v0.4.0 ignores that file, so after a rollback you can delete it.
+
 > **One honest limit.** The multi-account feature (issue #5) has been exercised end to end against a **simulated** Cloudflare, not against real second and third accounts, because the maintainer has
 > one account. If you use more than one account, start with **Dry run** on and tell us how it went (see "What to try and what to report"). If you use one account, nothing about accounts changes for you.
 
@@ -133,7 +137,7 @@ Built in small steps with a test for each behaviour, then exercised on a throwaw
 - **Not tested: real second and third Cloudflare accounts.** The simulated Cloudflare follows the same API calls the plugin already makes on a real account (verified daily on the maintainer's single
   account), but it is not Cloudflare. Please report how it goes for you.
 - **Not tested: arm64, ARMv7 and 386 on real hardware** (cross-compiled only).
-- Known behaviour: if one account is down when an address is blocked, that account does not get a retry for that address until the re-block cooldown (default 24 hours) passes; the other accounts hold it meanwhile.
+- Known behaviour: if one account is down when an address is blocked, that account does not get a retry for that address until the re-block cooldown (default 24 hours) passes; the other accounts hold it meanwhile. **Fixed in v0.5.0**, which retries that account in the background.
 
 ## What to try and what to report
 
