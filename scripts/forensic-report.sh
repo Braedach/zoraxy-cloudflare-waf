@@ -2,7 +2,7 @@
 
 ################################################################################
 # Zoraxy Forensic Report Generator (public edition)
-# Version: 2.13.0
+# Version: 2.14.0
 #
 # Part of https://github.com/Braedach/zoraxy-cloudflare-waf  (scripts/forensic-report.sh)
 # MIT licence, like the rest of the repository.
@@ -36,7 +36,12 @@
 #   OFFLINE_MIN_MINUTES  shortest target outage to list             default 10
 #   FORENSIC_MONTH    month to report, YYYY-MM (re-run a past month)  default the current month
 #   BURST_MIN_REQUESTS / BURST_WINDOW_SECONDS   what counts as a request burst  default 20 requests in 10 seconds
-#   BURST_PROBE_RE    extended regex for probe-like request paths (burst section)  default built in
+#   BURST_PROBE_RE    extended regex for probe-like request paths (burst, cluster and path sections)  default built in
+#   BURST_ROWS / BLOCKED_ROWS   most rows printed in the burst and blocked-client tables      default 100 / 100
+#   CLUSTER_MIN_CLIENTS / CLUSTER_GAP_MINUTES   what counts as a rotating cluster: this many addresses of one network,
+#                     with no pause longer than this between their requests                   default 5 addresses, 30 minutes
+#   CLUSTER_ROWS / CLUSTER_PATHS   most clusters printed, and most paths printed for each     default 15 / 25
+#   OFFLINE_EXPECTED_RE   monitored targets you expect to be offline (a regex): named on one line, not in the outage table; default none
 #   PLUGIN_DIR        the WAF plugin's folder (for platform status) default $ZORAXY_DIR/plugins/com.braedach.zoraxy.cloudflarewaf
 #   HEADER_CHECK      1 = check security response headers (platform status); default 0 (off)
 #   HEADER_CHECK_ADDR / HEADER_CHECK_PORT   where Zoraxy answers HTTPS   default 127.0.0.1 / 443
@@ -56,6 +61,22 @@
 #
 # Treat the report as sensitive until you have read it: it lists client addresses and the
 # hosts they asked for. Share the forensic report only after review; never share platform-status.
+#
+# Key Changes in v2.14.0:
+#   - Fixed (platform status): the ban count took in only "action: blocked" and left out "action: partial", the bans that one layer
+#     took and the other did not (for example every ban while the Cloudflare token is failing). Both are counted now, with how many
+#     are complete, held by Zoraxy only, or held by Cloudflare only. "action: synced" (written by plugin versions that retry
+#     Cloudflare) completes an earlier partial ban and is not counted as another one. EXPECT A HIGHER FIGURE than in 2.13.0.
+#   - Fixed (platform status): "Errors/warnings" also counted ban lines whose request path contained a word such as "error". Failures
+#     now come from the plugin's own messages only, grouped by message with a count and first and last time. The figure by the old
+#     rule is printed beside it so months can be compared.
+#   - Added (platform status): a warning when the journal does not reach back to the start of the month (the counts are then too low).
+#   - Added (platform status): OFFLINE_EXPECTED_RE keeps targets you expect to be offline out of the outage table.
+#   - Added (report): "Rotating Clusters": addresses of one network (IPv4 /16, IPv6 /48) active together, with the paths they asked
+#     for. Such an actor stays under every per-address table.
+#   - Added (report): the probe-like paths that external addresses asked for. The older top 20 is mostly LAN dashboard polling.
+#   - Changed (report): the burst table prints up to 100 rows (was 30) and Blocked Clients up to 100 (was 40).
+#   - Fixed (report): the burst section always treated 192.168.x.x as the LAN; it now follows LAN_V4_REGEX like the by-IP list.
 #
 # Key Changes in v2.13.0:
 #   - Added (platform status, OFF by default): "Security response headers". With HEADER_CHECK=1 every enabled proxy rule's host
@@ -81,6 +102,8 @@
 #   - Unchanged: every other section and number.
 #
 # Version history (short; the full history is in the repository's git log)
+#   2.14.0  bans that only one layer took are counted; plugin failures grouped by message; new "Rotating Clusters" section and
+#           external probe-like paths; longer burst and blocked-client tables; expected-offline targets.
 #   2.13.0  optional security response header check in the platform status (off by default; no jq or curl); its own
 #           requests are dropped from the report's counts.
 #   2.12.1  platform status: TLS certificates gain a key type column (Zoraxy 3.3.6 moves ACME to ECDSA P-384);
@@ -116,6 +139,13 @@ OFFLINE_MIN_MINUTES="${OFFLINE_MIN_MINUTES:-10}"
 PLUGIN_DIR="${PLUGIN_DIR:-$ZORAXY_DIR/plugins/com.braedach.zoraxy.cloudflarewaf}"
 BURST_MIN_REQUESTS="${BURST_MIN_REQUESTS:-20}"
 BURST_WINDOW_SECONDS="${BURST_WINDOW_SECONDS:-10}"
+BURST_ROWS="${BURST_ROWS:-100}"
+BLOCKED_ROWS="${BLOCKED_ROWS:-100}"
+CLUSTER_MIN_CLIENTS="${CLUSTER_MIN_CLIENTS:-5}"
+CLUSTER_GAP_MINUTES="${CLUSTER_GAP_MINUTES:-30}"
+CLUSTER_ROWS="${CLUSTER_ROWS:-15}"
+CLUSTER_PATHS="${CLUSTER_PATHS:-25}"
+OFFLINE_EXPECTED_RE="${OFFLINE_EXPECTED_RE:-}"
 HEADER_CHECK="${HEADER_CHECK:-0}"
 HEADER_CHECK_ADDR="${HEADER_CHECK_ADDR:-127.0.0.1}"
 HEADER_CHECK_PORT="${HEADER_CHECK_PORT:-443}"
@@ -210,7 +240,8 @@ generate_report() {
 
     # Create temp file and ensure it is cleaned up on any exit
     FILTERED=$(mktemp)
-    trap "rm -f '$FILTERED'" EXIT
+    EXTERNAL=$(mktemp)
+    trap "rm -f '$FILTERED' '$EXTERNAL'" EXIT
 
     # No internal/LAN filtering - full logs are kept intact for forensic
     # completeness (see header notes). Only known browser-UI/asset noise is
@@ -239,6 +270,17 @@ generate_report() {
         | head -1 \
         | cut -d'/' -f1 \
         | awk -F: '{print $1":"$2":"$3}')
+
+    # Requests from non-LAN addresses, one tab-separated row each, for the burst, cluster and probe-path sections:
+    # epoch, date and time, router tag, origin (port removed), client, path, status. The LAN regex goes through the environment
+    # because awk -v would eat its backslashes.
+    sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})[0-9.]*\] \[router:([a-z-]+)\] \[origin:([^]]*)\] \[client: ([^]]*)\].* (GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) ([^ ]+) ([0-9]{3})$/\1\t\2\t\3\t\4\t\5\t\7\t\8/p' "$FILTERED" \
+        | LAN4="$LAN_V4_REGEX" awk -F'\t' -v OFS='\t' -v lan6="$LAN_IPV6_PREFIX" '
+            function epoch(d, t,   a, b, y, m, dd) { split(d, a, "-"); split(t, b, ":"); y = a[1] + 0; m = a[2] + 0; dd = a[3] + 0
+                if (m < 3) { y--; m += 12 }
+                return (365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + dd) * 86400 + b[1] * 3600 + b[2] * 60 + b[3] }
+            $5 ~ ENVIRON["LAN4"] || (lan6 != "" && index($5, lan6 ":") == 1) { next }
+            { o = $4; sub(/:[0-9]+$/, "", o); printf "%.0f\t%s %s\t%s\t%s\t%s\t%s\t%s\n", epoch($1, $2), $1, $2, $3, o, $5, $6, $7 }' > "$EXTERNAL"
 
     echo "-----------------------------------------------"
     echo " External Requests by IP"
@@ -401,7 +443,7 @@ generate_report() {
     echo "-----------------------------------------------"
     echo " Blocked Clients (who Zoraxy refused, by layer)"
     echo "-----------------------------------------------"
-    # One row per client Zoraxy refused (exploit-blocked, whitelist or blacklist), busiest first, top 40. "Span" is last minus first
+    # One row per client Zoraxy refused (exploit-blocked, whitelist or blacklist), busiest first, top BLOCKED_ROWS. "Span" is last minus first
     # time in seconds, so a one-minute scanner burst is distinguishable from a client that keeps coming back. Counts, not samples.
     BLK=$(sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})[0-9.]*\] \[router:(exploit-blocked|whitelist|blacklist)\] \[origin:([^]]*)\] \[client: ([^]]*)\].*$/\1|\2|\3|\4|\5/p' "$FILTERED" \
         | awk -F'|' '
@@ -418,8 +460,8 @@ generate_report() {
         echo "None detected"
     else
         printf '  %-40s %7s %6s %6s %6s  %-30s %-19s %-19s %7s\n' "client" "events" "expl." "whitel" "blackl" "main target" "first" "last" "span(s)"
-        echo "$BLK" | head -40 | awk -F'|' '{ printf "  %-40s %7d %6d %6d %6d  %-30s %-19s %-19s %7d\n", $2, $1, $3, $4, $5, $6, $7, $8, $9 }'
-        echo "  clients refused: $(echo "$BLK" | grep -c .), events: $(echo "$BLK" | awk -F'|' '{s += $1} END {print s}'); rows shown: $(echo "$BLK" | head -40 | grep -c .)"
+        echo "$BLK" | head -n "$BLOCKED_ROWS" | awk -F'|' '{ printf "  %-40s %7d %6d %6d %6d  %-30s %-19s %-19s %7d\n", $2, $1, $3, $4, $5, $6, $7, $8, $9 }'
+        echo "  clients refused: $(echo "$BLK" | grep -c .), events: $(echo "$BLK" | awk -F'|' '{s += $1} END {print s}'); rows shown: $(echo "$BLK" | head -n "$BLOCKED_ROWS" | grep -c .)"
     fi
     echo
 
@@ -432,13 +474,9 @@ generate_report() {
     # application (router:host-http), "refused" did not; "paths" = distinct paths; "probe" = how many of those match BURST_PROBE_RE. A browser
     # loading a page is a burst with few probe-like paths. Counts, not samples. Ordered by probe-like paths, then peak.
     echo "  (${BURST_MIN_REQUESTS} or more requests within ${BURST_WINDOW_SECONDS} s from one non-LAN address)"
-    BRS=$(sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})[0-9.]*\] \[router:([a-z-]+)\] \[origin:([^]]*)\] \[client: ([^]]*)\].* (GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) ([^ ]+) ([0-9]{3})$/\1|\2|\3|\4|\5|\7|\8/p' "$FILTERED" \
-        | awk -F'|' -v lan6="$LAN_IPV6_PREFIX" -v W="$BURST_WINDOW_SECONDS" -v MIN="$BURST_MIN_REQUESTS" -v re="$BURST_PROBE_RE" '
-            function epoch(d, t,   a, b, y, m, dd) { split(d, a, "-"); split(t, b, ":"); y = a[1] + 0; m = a[2] + 0; dd = a[3] + 0
-                if (m < 3) { y--; m += 12 }
-                return (365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + dd) * 86400 + b[1] * 3600 + b[2] * 60 + b[3] }
-            { c = $5; if (c ~ /^192\.168\./ || (lan6 != "" && index(c, lan6 ":") == 1)) next
-              k = ++n[c]; E[c, k] = epoch($1, $2); S[c, k] = $1 " " $2; G[c, k] = $3; O[c, k] = $4; P[c, k] = $6; C[c, k] = $7 }
+    BRS=$(BPRE="$BURST_PROBE_RE" awk -F'\t' -v W="$BURST_WINDOW_SECONDS" -v MIN="$BURST_MIN_REQUESTS" '
+            BEGIN { re = ENVIRON["BPRE"] }
+            { c = $5; k = ++n[c]; E[c, k] = $1; S[c, k] = $2; G[c, k] = $3; O[c, k] = $4; P[c, k] = $6; C[c, k] = $7 }
             END { for (c in n) {
                     i = 1; best = 0
                     for (j = 1; j <= n[c]; j++) { while (E[c, j] - E[c, i] > W) i++; if (j - i + 1 > best) { best = j - i + 1; bi = i; bj = j } }
@@ -446,17 +484,68 @@ generate_report() {
                     delete sp; delete oc; delete sc; px = 0; bl = 0; np = 0; pr = 0
                     for (k = bi; k <= bj; k++) { if (G[c, k] == "host-http") px++; else bl++
                         if (!(P[c, k] in sp)) { sp[P[c, k]] = 1; np++; if (P[c, k] ~ re) pr++ }
-                        o = O[c, k]; sub(/:[0-9]+$/, "", o); oc[o]++; sc[C[c, k]]++ }
+                        oc[O[c, k]]++; sc[C[c, k]]++ }
                     mo = ""; mx = 0; for (o in oc) if (oc[o] > mx) { mx = oc[o]; mo = o }
                     ms = ""; mx = 0; for (s in sc) if (sc[s] > mx) { mx = sc[s]; ms = s " x" mx }
-                    printf "%s|%d|%s|%d|%d|%d|%d|%d|%s|%s\n", c, best, S[c, bi], E[c, bj] - E[c, bi], px, bl, np, pr, mo, ms } }' \
+                    printf "%s|%d|%s|%d|%d|%d|%d|%d|%s|%s\n", c, best, S[c, bi], E[c, bj] - E[c, bi], px, bl, np, pr, mo, ms } }' "$EXTERNAL" \
         | sort -t'|' -k8,8nr -k2,2nr -k1,1)
     if [ -z "$BRS" ]; then
         echo "None detected"
     else
         printf '  %-40s %5s %-19s %5s %8s %7s %5s %5s  %-30s %s\n' "client" "peak" "window start" "span" "proxied" "refused" "paths" "probe" "main target" "status"
-        echo "$BRS" | head -30 | awk -F'|' '{ printf "  %-40s %5d %-19s %5d %8d %7d %5d %5d  %-30s %s\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 }'
-        echo "  addresses with a burst: $(echo "$BRS" | grep -c .); with 5 or more probe-like paths: $(echo "$BRS" | awk -F'|' '$8 >= 5' | grep -c .); rows shown: $(echo "$BRS" | head -30 | grep -c .)"
+        echo "$BRS" | head -n "$BURST_ROWS" | awk -F'|' '{ printf "  %-40s %5d %-19s %5d %8d %7d %5d %5d  %-30s %s\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10 }'
+        echo "  addresses with a burst: $(echo "$BRS" | grep -c .); with 5 or more probe-like paths: $(echo "$BRS" | awk -F'|' '$8 >= 5' | grep -c .); rows shown: $(echo "$BRS" | head -n "$BURST_ROWS" | grep -c .)"
+    fi
+    echo
+
+    echo "-----------------------------------------------"
+    echo " Rotating Clusters (many addresses of one network, active together)"
+    echo "-----------------------------------------------"
+    # An actor that changes address every few requests stays under every per-address table. Here external addresses are grouped by network
+    # (IPv4 /16, IPv6 /48) and by time: a group ends when the network is silent for more than CLUSTER_GAP_MINUTES. A group with
+    # CLUSTER_MIN_CLIENTS or more addresses is listed, those with the most probe-like paths first. Visitors of one mobile carrier or a
+    # search engine can be a cluster too: they have few or no probe-like paths. A network is not proof of one actor; matching windows and
+    # paths are the evidence. Columns as in the burst table. Under each row: its addresses, and its paths (probe-like first, marked *).
+    echo "  (${CLUSTER_MIN_CLIENTS} or more addresses of one IPv4 /16 or IPv6 /48, pauses of at most ${CLUSTER_GAP_MINUTES} minutes)"
+    CLU=$(awk -F'\t' -v OFS='\t' '
+            { if (index($5, ":")) { split($5, a, ":"); for (i = 1; i <= 3; i++) if (a[i] == "") a[i] = "0"; net = a[1] ":" a[2] ":" a[3] "::/48" }
+              else if (split($5, a, ".") == 4) net = a[1] "." a[2] ".0.0/16"; else next
+              print net, $0 }' "$EXTERNAL" \
+        | LC_ALL=C sort -t"$(printf '\t')" -k1,1 -k2,2n \
+        | BPRE="$BURST_PROBE_RE" awk -F'\t' -v OFS='\t' -v GAP="$CLUSTER_GAP_MINUTES" -v MIN="$CLUSTER_MIN_CLIENTS" -v NP="$CLUSTER_PATHS" '
+            function flush(   c, p, o, s, mo, ms, mx, id, i, best, np, pr, shown, list) {
+                if (nc >= MIN) {
+                    np = 0; pr = 0; for (p in pc) { np++; if (p ~ re) { pr++; isp[p] = 1 } }
+                    mo = ""; mx = 0; for (o in oc) if (oc[o] > mx) { mx = oc[o]; mo = o }
+                    ms = ""; mx = 0; for (s in sc) if (sc[s] > mx) { mx = sc[s]; ms = s " x" mx }
+                    id = pr OFS nc OFS net OFS t0
+                    print id, 0, sprintf("  %-22s %5d %8d  %-19s %-19s %7d %7d %5d %5d  %-30s %s", net, nc, nr, t0, t1, px, nr - px, np, pr, mo, ms)
+                    list = ""; for (i = 1; i <= 40; i++) { best = ""; for (c in cc) if (best == "" || cc[c] > cc[best] || (cc[c] == cc[best] && c < best)) best = c
+                        if (best == "") break
+                        list = list " " best "(" cc[best] ")"; delete cc[best] }
+                    print id, 1, "      addresses:" list (nc > 40 ? " and " nc - 40 " more" : "")
+                    for (shown = 1; shown <= NP; shown++) { best = ""
+                        for (p in pc) if (best == "" || isp[p] + 0 > isp[best] + 0 || (isp[p] + 0 == isp[best] + 0 && (pc[p] > pc[best] || (pc[p] == pc[best] && p < best)))) best = p
+                        if (best == "") break
+                        print id, shown + 1, sprintf("      %s %6d  %s", (isp[best] ? "*" : " "), pc[best], substr(best, 1, 160)); delete pc[best] }
+                    if (np > NP) print id, NP + 2, "        (" np - NP " more paths not shown)"
+                }
+                split("", cc); split("", pc); split("", oc); split("", sc); split("", isp); nc = 0; nr = 0; px = 0 }
+            BEGIN { re = ENVIRON["BPRE"] }
+            { if ($1 != net || $2 - last > GAP * 60) { flush(); net = $1; t0 = $3 }
+              last = $2; t1 = $3; nr++; if ($4 == "host-http") px++
+              if (!($6 in cc)) nc++
+              cc[$6]++; oc[$5]++; pc[$7]++; sc[$8]++ }
+            END { flush() }' \
+        | LC_ALL=C sort -t"$(printf '\t')" -k1,1nr -k2,2nr -k3,3 -k4,4 -k5,5n)
+    if [ -z "$CLU" ]; then
+        echo "None detected"
+    else
+        printf '  %-22s %5s %8s  %-19s %-19s %7s %7s %5s %5s  %-30s %s\n' "network" "addrs" "requests" "first" "last" "proxied" "refused" "paths" "probe" "main target" "status"
+        printf '%s\n' "$CLU" | awk -F'\t' -v MAX="$CLUSTER_ROWS" '
+            $5 == 0 { n++ }
+            n <= MAX { print $6 }
+            END { printf "  clusters: %d; shown: %d\n", n, (n < MAX ? n : MAX) }'
     fi
     echo
 
@@ -522,6 +611,25 @@ generate_report() {
     | grep -v "^/$" \
     | sort | uniq -c | sort -nr \
     | head -20
+    echo
+
+    echo "-----------------------------------------------"
+    echo " Probe-like Paths Requested by External Addresses (top 40)"
+    echo "-----------------------------------------------"
+    # The list above covers every client, so LAN dashboard polling fills it. This one takes only external addresses and only paths that
+    # match BURST_PROBE_RE, whatever Zoraxy did with the request: how often, from how many addresses, and how many were proxied.
+    PRB=$(BPRE="$BURST_PROBE_RE" awk -F'\t' '
+            BEGIN { re = ENVIRON["BPRE"] }
+            $6 ~ re { p = $6; n[p]++; if ($3 == "host-http") x[p]++; if (!((p, $5) in s)) { s[p, $5] = 1; a[p]++ } }
+            END { for (p in n) printf "%8d %6d %8d  %s\n", n[p], a[p], x[p], substr(p, 1, 160) }' "$EXTERNAL" \
+        | LC_ALL=C sort -k2,2nr -k1,1nr -k4,4)
+    if [ -z "$PRB" ]; then
+        echo "None detected"
+    else
+        printf '%8s %6s %8s  %s\n' "requests" "addrs" "proxied" "path"
+        printf '%s\n' "$PRB" | head -40
+        echo "  distinct probe-like paths: $(printf '%s\n' "$PRB" | grep -c .)"
+    fi
     echo
 
     echo "-----------------------------------------------"
@@ -606,6 +714,61 @@ header_check() {
     echo "  (the baseline is HEADER_BASELINE; a missing header is reported, not judged: some sites choose not to send one)"
 }
 
+# Bans this month, from the plugin's "action:" lines ($1: the plugin's journal lines, starting at their date).
+#   blocked  every layer that is switched on took the ban
+#   partial  one layer took it and another did not; the detail text says which. With several accounts, zones or access
+#            rules it can also be a part of one layer that failed: those are "incomplete in part of a layer"
+#   synced   a retry completed an earlier partial ban at Cloudflare (plugin versions with a retry queue): not another ban
+#   error, skipped-list-full   no layer took it: not a ban; if a retry works later, a "blocked" line follows
+plugin_bans() {
+    awk -v month="$FORENSIC_MONTH" '
+        function quoted(key,   r) { if (!match($0, " " key "=\"([^\"\\\\]|\\\\.)*\"")) return ""
+            r = substr($0, RSTART + length(key) + 3, RLENGTH - length(key) - 4); $0 = substr($0, RSTART + RLENGTH); return r }
+        $3 != "action:" { next }
+        { res = $4; ip = $5; sub(/^ip=/, "", ip); src = $6; sub(/^source=/, "", src); reason = quoted("reason"); detail = quoted("detail")
+          if (res == "expired" || res == "skipped-invalid-ip" || res == "skipped-disabled") next
+          if (res == "synced") { nsync++; delete zonly[ip]; next }
+          if (res != "blocked" && res != "partial") { other[res]++; next }
+          bans++; if (!(ip in seen)) { seen[ip] = 1; addrs++; if (ip ~ /^3[45]\./) gcp++ }
+          bysrc[src]++; sub(/[(:].*/, "", reason); sub(/ +$/, "", reason); bydet[reason]++
+          delete zonly[ip]
+          if (res == "blocked") full++
+          else { # detail: "cloudflare: <ok, an error, or one entry per account>; zoraxy: <banned in N access rule(s), or an error>"
+              cf = detail; zx = ""; if (match(detail, /(^|; )zoraxy: /)) { cf = substr(detail, 1, RSTART - 1); zx = substr(detail, RSTART + RLENGTH) }
+              zgood = (zx ~ /^banned in/); cgood = (cf ~ /: ok(;|$)/); czone = (cf ~ /zone [^ ]+: /)
+              if (zgood && !cgood && !czone) { zact++; zonly[ip] = 1 }
+              else if (cgood && !zgood) conly++
+              else some++ } }
+        END { printf "Bans in %s: %d actions, %d distinct addresses, %d of them in 34.x/35.x\n", month, bans, addrs, gcp
+              printf "  by layer:     complete=%d  Zoraxy only (Cloudflare failed)=%d  Cloudflare only (Zoraxy failed)=%d  incomplete in part of a layer=%d\n", full, zact, conly, some
+              left = 0; for (i in zonly) left++
+              if (zact) printf "  Zoraxy only, not completed at Cloudflare later this month: %d addresses (%d completed by a retry)\n", left, nsync
+              printf "  by source:    "; for (k in bysrc) printf "%s=%d  ", k, bysrc[k]; printf "\n"
+              printf "  by detector:  "; while (1) { b = ""; for (k in bydet) if (b == "" || bydet[k] > bydet[b]) b = k; if (b == "") break; printf "[%d] %s  ", bydet[b], b; delete bydet[b] } printf "\n"
+              printf "  no layer took it (first attempt): "; b = 0; for (k in other) { printf "%s=%d  ", k, other[k]; b = 1 } print (b ? "" : "none") }' "$1"
+}
+
+# Repeated failures, one row per message ($1 as above). Two sources, kept apart: the plugin's own messages, and the reason a ban did
+# not reach every layer. Request paths are never searched, so a probe for /error.log is not a failure. Addresses and long
+# identifiers are replaced, so the same failure is one row.
+plugin_failures() {
+    local own ban tab words='error|fail|warn|panic|cannot|could not|not available|giving up|dropped the|is corrupt|unreadable'
+    tab=$(printf '\t')
+    own=$(grep -vE '^[^ ]+ [^ ]+ action: ' "$1" | grep -iE "$words")
+    ban=$(grep -E '^[^ ]+ [^ ]+ action: (partial|error|skipped-list-full) ' "$1" | sed -nE 's/^([^ ]+ [^ ]+) action: .* reason="([^"\\]|\\.)*" detail="(([^"\\]|\\.)*)"$/\1 \3/p')
+    echo "Failure messages from the plugin: $(printf '%s\n' "$own" | grep -c .)   Bans that missed a layer: $(printf '%s\n' "$ban" | grep -c .)"
+    echo "  (figure by the rule used until 2.13.0, which also counted request paths containing \"error\": $(grep -ciE 'error|fail|warn|panic' "$1"))"
+    { printf '%s\n' "$own" | sed 's/^/plugin /'; printf '%s\n' "$ban" | sed 's/^/ban /'; } \
+        | awk -v OFS='\t' 'NF > 3 { kind = $1; ts = $2 " " substr($3, 1, 5); $1 = $2 = $3 = ""; sub(/^[ \t]+/, ""); gsub(/\t/, " ")
+                gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "<ip>"); gsub(/[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]+/, "<ip>"); gsub(/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+/, "<id>")
+                k = kind ": " $0; n[k]++; if (!(k in f)) f[k] = ts; l[k] = ts }
+            END { for (k in n) print n[k], f[k], l[k], k }' \
+        | LC_ALL=C sort -t"$tab" -k1,1nr -k2,2 \
+        | awk -F'\t' 'NR == 1 { printf "  %6s  %-16s  %-16s  %s\n", "times", "first", "last", "message" }
+            NR <= 15 { printf "  %6d  %-16s  %-16s  %s\n", $1, $2, $3, substr($4, 1, 200) }
+            END { if (NR > 15) printf "  (%d more messages not shown)\n", NR - 15 }'
+}
+
 # INTERNAL-ONLY platform status (second attachment). Facts the forensic report cannot show and that used to be gathered by hand:
 # certificates, restarts, the WAF plugin and the uptime checker. Deliberately a separate file so the forensic report can be shared
 # without it. It never reads the plugin's configuration file (that holds a credential): it uses the ban record, the journal and the
@@ -687,20 +850,27 @@ generate_platform_status() {
     fi
     echo "Ban record:     $(grep -o '"banned_at"' "$PLUG_DIR/zoraxy_bans.json" 2>/dev/null | wc -l) addresses tracked for expiry"
     if [ "$HAVE_J" -eq 1 ]; then
-        journalctl -u zoraxy --since "$MONTH_START" --until "$MONTH_END" --no-pager 2>/dev/null | grep 'Zoraxy Cloudflare WAF plugin' > /tmp/.fr-plug.$$ 2>/dev/null
-        echo "Bans in ${FORENSIC_MONTH}: $(grep -c 'action: blocked' /tmp/.fr-plug.$$) actions, $(grep 'action: blocked' /tmp/.fr-plug.$$ | grep -oE 'ip=[0-9a-fA-F.:]+' | sort -u | wc -l) distinct addresses, $(grep 'action: blocked' /tmp/.fr-plug.$$ | grep -oE 'ip=(34|35)\.[0-9.]+' | sort -u | wc -l) of them in 34.x/35.x"
-        echo "  by source:    $(grep 'action: blocked' /tmp/.fr-plug.$$ | grep -oE 'source=[a-z-]+' | sort | uniq -c | awk '{printf "%s=%s  ", $2, $1}')"
-        echo "  by detector:  $(grep 'action: blocked' /tmp/.fr-plug.$$ | sed -E 's/.*reason="([^"(:]*).*/\1/' | sort | uniq -c | sort -nr | head -4 | awk '{c=$1; $1=""; printf "[%s]%s  ", c, $0}')"
-        echo "Expiry actions: $(grep -c 'action: expired' /tmp/.fr-plug.$$)   Errors/warnings (the plugin's own journal lines): $(grep -ciE 'error|fail|warn|panic' /tmp/.fr-plug.$$)"
+        local PLUG_LOG JSTART; PLUG_LOG=$(mktemp)
+        # The plugin's own output only, from its date onwards: "2026/12/13 23:00:39 action: ...". Request lines ([client: ...]) are left out, so a
+        # user agent cannot imitate one.
+        journalctl -u zoraxy --since "$MONTH_START" --until "$MONTH_END" --no-pager 2>/dev/null \
+            | grep -oP '^(?!.*\[client: ).*?Zoraxy Cloudflare WAF plugin:\d+\] \K\d{4}/\d\d/\d\d [\d:]{8} .*' > "$PLUG_LOG"
+        JSTART=$(journalctl -u zoraxy -o short-iso --no-pager 2>/dev/null | grep -m1 -oE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}')
+        if [ -n "$JSTART" ] && [ "${JSTART%T*}" \> "$MONTH_START" ]; then
+            echo "WARNING: the journal for zoraxy starts at ${JSTART/T/ }, after the start of the month: the plugin counts below are too low"
+        fi
+        plugin_bans "$PLUG_LOG"
+        echo "Expiry actions: $(grep -cE '^[^ ]+ [^ ]+ action: expired ' "$PLUG_LOG")"
+        plugin_failures "$PLUG_LOG"
         # Zoraxy's plugin manager logs "plugin X encounted a fatal error. Disabling plugin...: signal: terminated" for every plugin each time Zoraxy stops
-        # (weekly update, host reboot). That is the shutdown signal, not a fault, and it is not in the Errors/warnings figure above. Any OTHER fatal error is a crash.
+        # (weekly update, host reboot). That is the shutdown signal, not a fault, and it is not in the failure figures above. Any OTHER fatal error is a crash.
         journalctl -u zoraxy --since "$MONTH_START" --until "$MONTH_END" --no-pager 2>/dev/null | grep -F '[plugin-manager]' | grep -F 'encounted a fatal error' > /tmp/.fr-pm.$$ 2>/dev/null
         echo "Plugin stops by Zoraxy (\"signal: terminated\", the shutdown signal, not faults): $(grep -c 'signal: terminated' /tmp/.fr-pm.$$) lines at $(grep 'signal: terminated' /tmp/.fr-pm.$$ | grep -oE '\[20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}' | sort -u | wc -l) Zoraxy stops"
         echo "Plugin crashes (any other plugin-manager fatal error): $(grep -vc 'signal: terminated' /tmp/.fr-pm.$$)"
         grep -v 'signal: terminated' /tmp/.fr-pm.$$ | tail -3 | cut -c1-160 | sed 's/^/  /'
         rm -f /tmp/.fr-pm.$$
-        echo "Last heartbeat: $(grep 'logtail: alive' /tmp/.fr-plug.$$ | tail -1 | sed -E 's/.*plugin:[0-9]+\] //' | cut -c1-110)"
-        rm -f /tmp/.fr-plug.$$
+        echo "Last heartbeat: $(grep 'logtail: alive' "$PLUG_LOG" | tail -1 | cut -c1-110)"
+        rm -f "$PLUG_LOG"
     fi
     echo
 
@@ -739,11 +909,11 @@ generate_platform_status() {
         journalctl -u zoraxy --since "$PREV_START" --until "$MONTH_END" -o short-iso --no-pager 2>/dev/null | grep '\[uptime-monitor\]' | grep -E 'went offline|is back online' > /tmp/.fr-mon.$$ 2>/dev/null
         if [ -s /tmp/.fr-mon.$$ ]; then
             printf '  %-46s %-17s %-17s %s\n' "target" "offline since" "back online" "duration"
-            awk -v min="$OFFLINE_MIN_MINUTES" -v mstart="$MONTH_START" -v still="$STILL_LABEL" -v now="$OUT_END" '
+            awk -v min="$OFFLINE_MIN_MINUTES" -v mstart="$MONTH_START" -v still="$STILL_LABEL" -v now="$OUT_END" -v expected="$(printf '%s' "$OFFLINE_EXPECTED_RE" | sed 's/\\/\\\\/g')" '
                 function dfc(y, m, d,   a, yy, mm) { a = int((14 - m) / 12); yy = y + 4800 - a; mm = m + 12 * a - 3; return d + int((153 * mm + 2) / 5) + 365 * yy + int(yy / 4) - int(yy / 100) + int(yy / 400) - 32045 }
                 function ep(ts,   y, m, d, H, M, S) { y = substr(ts, 1, 4) + 0; m = substr(ts, 6, 2) + 0; d = substr(ts, 9, 2) + 0; H = substr(ts, 12, 2) + 0; M = substr(ts, 15, 2) + 0; S = substr(ts, 18, 2) + 0; return dfc(y, m, d) * 86400 + H * 3600 + M * 60 + S }
                 function fmt(sec,   d, h, m) { d = int(sec / 86400); h = int((sec % 86400) / 3600); m = int((sec % 3600) / 60); return (d > 0 ? d "d " : "") h "h " m "m" }
-                function show(t, s, e, open,   dur) { dur = ep(e) - ep(s); if (dur >= min * 60 && substr(e, 1, 10) >= mstart && (t in seen)) { if (substr(s, 1, 10) < mstart) early = 1; printf "  %-46s %s  %-17s %s%s\n", t, substr(s, 1, 10) " " substr(s, 12, 5), (open ? still : substr(e, 1, 10) " " substr(e, 12, 5)), fmt(dur), (open ? " so far" : "") } }
+                function show(t, s, e, open,   dur) { if (expected != "" && t ~ expected) { if (!(t in exp1)) { exp1[t] = 1; expl = expl " " t } return } dur = ep(e) - ep(s); if (dur >= min * 60 && substr(e, 1, 10) >= mstart && (t in seen)) { if (substr(s, 1, 10) < mstart) early = 1; printf "  %-46s %s  %-17s %s%s\n", t, substr(s, 1, 10) " " substr(s, 12, 5), (open ? still : substr(e, 1, 10) " " substr(e, 12, 5)), fmt(dur), (open ? " so far" : "") } }
                 { ts = substr($1, 1, 19)
                   if (!match($0, /Target [^ ]+ \(/)) next
                   t = substr($0, RSTART + 7, RLENGTH - 9)
@@ -752,6 +922,7 @@ generate_platform_status() {
                   else if (index($0, "is back online")) { if (t in st) { if (index(t, "/") == 0) show(t, st[t], ts, 0); delete st[t] } } }
                 END { for (t in st) { if (!(t in seen)) continue; if (index(t, "/") > 0) pathopen++; else show(t, st[t], now, 1) }
                       if (pathopen > 0) printf "  (plus %d path-based targets, for example forwards to external services, offline throughout; not listed)\n", pathopen
+                      if (expl != "") printf "  (expected to be offline, OFFLINE_EXPECTED_RE, not listed:%s)\n", expl
                       if (early) printf "  (a start date before %s comes from the journal of the previous month)\n", mstart }
             ' /tmp/.fr-mon.$$ > /tmp/.fr-out.$$
             grep -v '^  (' /tmp/.fr-out.$$ | sort -k1,1 -k2,3
