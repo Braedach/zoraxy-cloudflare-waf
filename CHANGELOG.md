@@ -9,7 +9,7 @@ Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's 
 - The plugin's type is now *Router* (it was *Utilities*), because only a router plugin can be assigned to a tag.
 - **Stricter by default:** `/php.php`, `/i.php` and `/pi.php` at the site root join *PHP diagnostics pages*, and a new family, *application configuration and PHP backup copies* (`/config/database.yml`, `/sites/default/settings.php`, `/.my.cnf`, `config.php.bak`, ...), has its own switch. Nearly all of these were asked for only by addresses that were scanning.
 - `testbench/scripts/sweep.py` assigns the plugin when the build supports it. On the bench, 0 of 130 requests of a sweep were served, against 16 with v0.5.0.
-- `testbench/scripts/inline.py`: sends the requests of a real access log through a private Zoraxy, shows what a build refuses, and freezes, kills and hangs the plugin. With 20 real sweeps (1,510 requests), 34 requests were served, against 298 with v0.5.0.
+- `testbench/scripts/inline.py`: sends the requests of a real access log through a private Zoraxy, shows what a build refuses, and freezes, kills and hangs the plugin. With 20 real sweeps (1,510 requests), 34 requests were served, against 287 with v0.5.0.
 - Not covered: a crawler that only downloads a site's own scripts to search them for keys asks for no recognisable path.
 
 No settings change and nothing to migrate: replace the binary, restart Zoraxy once, then assign the plugin to a tag. Rollback is taking it off the tag and putting the old binary back.

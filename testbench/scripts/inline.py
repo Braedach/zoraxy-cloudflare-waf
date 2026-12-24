@@ -259,6 +259,7 @@ def main():
     p.add_argument("--min-requests", type=int, default=20)
     p.add_argument("--max-seconds", type=float, default=15)
     a = sweep.parse(p)
+    a.stuck = a.stuck and os.path.abspath(a.stuck)
     a.backend = http.server.ThreadingHTTPServer(("127.0.0.1", sweep.BACKEND), Backend)
     threading.Thread(target=a.backend.serve_forever, daemon=True).start()
     found = replay.sweeps(a.log, a)
