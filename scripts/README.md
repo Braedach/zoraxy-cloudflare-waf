@@ -5,7 +5,7 @@ refused. It is the **reporting** half of the setup: the plugin in this repositor
 what the proxy saw. Read-only: it never changes Zoraxy, the plugin or Cloudflare, and never reads the plugin's configuration file
 (which holds an API token). It sends no request anywhere unless you turn on the optional header check (below).
 
-Version 2.13.0. MIT licence, like the rest of the repository.
+Version 2.14.0. MIT licence, like the rest of the repository.
 
 ## What the report contains
 
@@ -20,13 +20,26 @@ Version 2.13.0. MIT licence, like the rest of the repository.
 | Blocked clients | One row per refused client with its counts per layer, main target, first and last time. A 170-request scanner burst is one row, not 170 lines. |
 | Exploit and probe attempts | The first and last 30 matching lines; the log has the rest. |
 | Request bursts from external addresses | One row per outside address that sent 20 or more requests in 10 seconds, **whatever Zoraxy did with them**: requests in the busiest window, when, how many were proxied and how many refused, distinct paths, how many look like probes, main target and commonest status. A scripted sweep that Zoraxy served and proxied appears in no attack table above (those list only refused requests); here it is one row. Ordered by probe-like paths, then size; a browser loading a page is a burst with few probe-like paths. |
+| Rotating clusters | An actor that changes address every few requests stays under every per-address table. Here outside addresses are grouped by network (IPv4 /16, IPv6 /48) and time: a network with 5 or more addresses active together is listed with its addresses and **the paths they asked for**. Visitors of one mobile carrier or a search engine can be a cluster too, with few or no probe-like paths. |
+| Probe-like paths from outside | What scanners asked for: requests, distinct addresses and how many were proxied, per path. The general top 20 is mostly LAN dashboard polling. |
 
 The script also writes `platform-status-<timestamp>.txt` for **you only**: TLS certificate expiry and key type (RSA-2048, EC P-384, ...), when each certificate was last renewed and the
 last 30 days' successful renewals (with the last week's failures), Zoraxy restarts, the WAF plugin's health (process and binary hash, version, ban record,
-bans this month by source and detector, expiry actions, errors, last heartbeat, and how many times Zoraxy stopped the plugin, counted apart from real crashes: the weekly update and reboots log a "fatal error ... signal: terminated" line for each plugin, which is the shutdown signal and not a fault), gaps in the uptime checker (a long gap is printed as one range), and the
+bans this month by layer, source and detector, expiry actions, repeated failures grouped by message, last heartbeat, and how many times Zoraxy stopped the plugin, counted apart from real crashes: the weekly update and reboots log a "fatal error ... signal: terminated" line for each plugin, which is the shutdown signal and not a fault), gaps in the uptime checker (a long gap is printed as one range), and the
 **monitored-target outages**: each period this month in which Zoraxy's uptime monitor saw a proxied target offline for ten minutes or more, with when it
 went offline, when it came back and for how long. An outage that began before the first event of the month is traced back through the previous month's journal, so its start is true, not the start of the month. The outage list explains the checker gaps: the checker goes silent while monitored hosts are offline,
 so a silent checker does not mean Zoraxy was down. It is a separate file on purpose, so the report can be shared without it.
+
+### Reading the plugin's ban count
+
+"Bans" counts every address that at least one layer took (`action: blocked` and `action: partial`), and the next line says how many are
+complete, held by Zoraxy only, or held by Cloudflare only. Up to version 2.13.0 only complete bans were counted, so a month in which the
+Cloudflare token failed showed far too few; expect a higher figure from 2.14.0. `action: synced`, written by plugin versions that retry
+Cloudflare, completes an earlier partial ban and is not counted again. If the journal does not reach back to the start of the month,
+the section starts with a warning, because the counts are then too low.
+
+Failures are grouped by message, with a count and the first and last time, so one failing token is one row with a large number. Request
+paths are not searched: a probe for `/error.log` is not a plugin failure.
 
 ### Optional: security response headers
 
@@ -89,7 +102,12 @@ Everything is an optional environment variable. Nothing is hard-coded to one sit
 | `FORENSIC_MONTH` | the current month | Month to report, `YYYY-MM`. A past month reads that month's log and limits every journal query to it, so it can be re-run safely |
 | `BURST_MIN_REQUESTS` | `20` | Requests from one outside address that make a burst |
 | `BURST_WINDOW_SECONDS` | `10` | The window they must fall in |
-| `BURST_PROBE_RE` | built in | Extended regex for "probe-like" request paths in the burst section |
+| `BURST_PROBE_RE` | built in | Extended regex for "probe-like" request paths (burst, cluster and path sections) |
+| `BURST_ROWS`, `BLOCKED_ROWS` | `100`, `100` | Most rows printed in the burst and blocked-client tables |
+| `CLUSTER_MIN_CLIENTS` | `5` | Addresses of one network that make a rotating cluster |
+| `CLUSTER_GAP_MINUTES` | `30` | A cluster ends when its network is silent for longer than this |
+| `CLUSTER_ROWS`, `CLUSTER_PATHS` | `15`, `25` | Most clusters printed, and most paths printed for each |
+| `OFFLINE_EXPECTED_RE` | empty | Monitored targets you expect to be offline (a regex): named on one line instead of listed as outages |
 | `HEADER_CHECK` | `0` | `1` turns on the security response header check (platform status) |
 | `HEADER_CHECK_ADDR` | `127.0.0.1` | Address your Zoraxy answers on (an IPv6 address works too) |
 | `HEADER_CHECK_PORT` | `443` | Zoraxy's HTTPS port |
