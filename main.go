@@ -55,7 +55,7 @@ func main() {
 		URL:           "https://github.com/Braedach/zoraxy-cloudflare-waf",
 		Type:          plugin.PluginType_Utilities,
 		VersionMajor:  0,
-		VersionMinor:  4,
+		VersionMinor:  5,
 		VersionPatch:  0,
 
 		UIPath: UI_PATH,

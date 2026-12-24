@@ -10,7 +10,8 @@ blocks expire automatically.
 
 - **What it is:** a Zoraxy plugin that turns scanner behaviour in Zoraxy's own access log into automatic bans at Cloudflare's edge, with an optional second layer in Zoraxy's blacklist. Bans expire; it ships in dry-run.
 - **Who it is for:** anyone publishing services through Zoraxy and Cloudflare (the Free plan is enough) who wants scanners stopped in seconds without hand-copying addresses.
-- **Status:** v0.4.0 (11 November 2026), running in production since 21 September 2026 (v0.4.0 on the author's proxy since 11 November 2026, upgraded from the tested release candidate rc2), 116 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
+- **Status:** v0.5.0 (24 December 2026), running in production since 21 September 2026 (v0.4.0 on the author's proxy since 11 November 2026, upgraded from the tested release candidate rc2), 129 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
+- **New in v0.5.0:** the ban in Zoraxy is made at once instead of after the Cloudflare calls, and a block Cloudflare did not take is retried until it does. Replaying 20 real sweeps (1,510 requests), 286 requests came before the ban instead of 1,110. No settings change.
 - **New in v0.4.0** (details, mitigation and rollback: [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)):
   - **Several Cloudflare accounts and domains:** up to three accounts and fifteen domains (a Cloudflare *zone* is one domain), each account with its own token, list, rule name and block action; one failing account never stops the others. A single-account setup is unchanged.
   - **Catches the quiet scanners.** Some scanners stay under any error threshold: a short sweep of known exploit paths never produces 30 errors in a minute. v0.4.0 adds three families of paths that only scanners ask for (known exploit endpoints, PHP diagnostics pages, hosting-panel and debug endpoints), chosen from seven months of real traffic, so these sweeps are banned on the first request.
@@ -445,7 +446,7 @@ The plugin creates things in your Cloudflare account and in Zoraxy that it **doe
 
 Every release has a `SHA256SUMS` file; check it as shown in [Setup](#setup). You can also rebuild a release yourself and compare, because the builds
 are reproducible: with the Go 1.24 toolchain, `git checkout vX.Y.Z && ./build.sh release` produced binaries byte-for-byte identical to the published
-`cloudflarewaf_linux_*` files for v0.3.1 and v0.3.2 on all four architectures (checked 21 October 2026). v0.3.3, v0.3.4, v0.3.5 and v0.4.0 were each built twice from clean checkouts
+`cloudflarewaf_linux_*` files for v0.3.1 and v0.3.2 on all four architectures (checked 21 October 2026). v0.3.3, v0.3.4, v0.3.5, v0.4.0 and v0.5.0 were each built twice from clean checkouts
 of the release commit before publishing, with identical results, and the published files are that build (the commit is embedded in each binary: `go version -m <binary>`).
 v0.3.0 predates the release build recipe and will not match.
 
@@ -509,7 +510,7 @@ v0.3.0 predates the release build recipe and will not match.
   read treated as "no rules"; and a non-existent `PATCH …/items` call — items are added with `POST …/items`). The first live
   attempt then hit the account's **list quota** (Cloudflare error 10019) and stopped safely without writing anything else; that
   error is now explained in plain words, and Test Connection shows the account's lists up front.
-- *Tests:* **116 tests in 6 packages, all passing, race detector clean, `gofmt` and `go vet` clean** (v0.4.0, 11 November 2026; v0.3.5, v0.3.4 and v0.3.3 had 71; v0.3.2 had 63). The Cloudflare and
+- *Tests:* **129 tests in 6 packages, all passing, race detector clean, `gofmt` and `go vet` clean** (v0.5.0, 24 December 2026; v0.4.0 had 116; v0.3.5, v0.3.4 and v0.3.3 had 71; v0.3.2 had 63). The Cloudflare and
   Zoraxy clients are tested against fake servers that record every request — including that a failed read never leads to a write, that other rules are
   never resent, and that expiry only removes entries this plugin created. No network is needed. What each test proves is in [docs/TESTING.md](docs/TESTING.md).
 
