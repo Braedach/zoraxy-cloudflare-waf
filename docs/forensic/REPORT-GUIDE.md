@@ -41,6 +41,11 @@ human or AI, writes the analysis. It contains no site-specific figures.
    Do not report it, and allow-list exact paths only, never prefixes.
 8. **Blacklist hits right after a ban are expected.** A banned address still reaching the origin well after it is on the edge list
    would be a failure and should be flagged.
+9. **Count each ban once.** In the plugin's journal, bans are `action: blocked` plus `action: partial` (one layer took the block, the
+   other did not; the detail says which). From plugin v0.5.0, `ban: ... ms after detection` is the Zoraxy half of a ban that gets its own
+   action line, and `action: synced` completes an earlier partial one. Add neither to the count.
+10. **How fast a ban lands** differs by layer from plugin v0.5.0. Take the Zoraxy time from the `ban: ... ms after detection` line (it counts from
+    when the plugin noticed the client, not from the client's first request), and do not compare it with figures from earlier versions, which banned in Zoraxy only after the Cloudflare calls.
 
 ## D. Process rules
 
