@@ -257,7 +257,7 @@ Two different settings, easy to mix up:
   `logtail: following <file>`, one `action: <result> ip=… source=… reason=… detail=…` line per decision
   (the reason is `sensitive-path probe (vcs): /.git/config`, `exploit-pattern-match in request line` or
   `more than N 4xx/5xx responses within Ws`)
-  (`blocked`, `partial`, `dry-run`, `expired`, `error`, `skipped-invalid-ip`, `skipped-disabled`, `skipped-list-full`; repeat
+  (`blocked`, `partial`, `synced`, `dry-run`, `expired`, `error`, `skipped-invalid-ip`, `skipped-disabled`, `skipped-list-full`; repeat
   hits for an already-actioned IP are left out of the journal but still appear in the table), and a
   `logtail: alive` heartbeat every 30 minutes with lines-read / candidates-raised counters and, while live (not in dry run, expiry above 0), an `expiry:` line every hour. An address already actioned is
   skipped (`skipped-duplicate`) until the **re-block cooldown** (default 24 hours, a setting) passes; that is separate from block expiry (default 14 days).
@@ -299,8 +299,11 @@ legitimate services, so a permanent block slowly becomes a false positive.
 
 Tick **Also ban blocked IPs in Zoraxy's own access-rule blacklist** and every blocked IP is also added to the blacklist of
 the Zoraxy access rule(s) you choose (default: the `default` rule), **in addition to** Cloudflare. The layers are
-independent: if one fails and the other works the action shows as `partial` with the failing layer's reason in the Detail
-column, and with the box ticked the plugin can even run **without Cloudflare credentials** (Zoraxy layer only).
+independent. Zoraxy comes first: the address is banned there at once (journal line `ban: <address> banned in N Zoraxy access rule(s) M ms after detection`),
+and the Cloudflare block follows in the background, so a slow or unreachable Cloudflare never delays a ban. If one layer fails and the
+other works the action shows as `partial` with the failing layer's reason in the Detail column. A block Cloudflare did not take is **retried**
+(after 1 minute, then at growing intervals up to 30 minutes, also after a restart) and shows as `synced` once Cloudflare has it. It is dropped instead if you
+switch the plugin off or to dry run, if you lift the ban in Zoraxy by hand, or once it is older than the block expiry. With the box ticked the plugin can even run **without Cloudflare credentials** (Zoraxy layer only).
 
 Zoraxy's Quick Ban tab is only a shortcut list (today's busiest client IPs) — it can't be edited. The blacklist behind it
 accepts any IP or range, and Zoraxy provides no automatic detection of abusers; detecting them is what this plugin adds.
@@ -457,7 +460,7 @@ v0.3.0 predates the release build recipe and will not match.
   Give it only the two scopes listed under [Creating a correctly scoped API token](#creating-a-correctly-scoped-api-token).
 - **What it changes in Cloudflare.** One account IP list and one custom WAF rule that references it. It never resends or edits your other rules (the tests prove
   that, including that a failed read never leads to a write).
-- **Files it writes**, next to the binary: `cloudflarewaf.json`, `zoraxy_bans.json` (and a short-lived `zoraxy_bans.json.tmp`, or `zoraxy_bans.json.corrupt-<time>` if the file was ever unreadable) and, from v0.3.3, the action history `zoraxy_actions.jsonl` (mode 600, at most about 10 MB with its one rotated copy `zoraxy_actions.jsonl.1`; it holds only what the journal already shows, no credentials).
+- **Files it writes**, next to the binary: `cloudflarewaf.json`, `zoraxy_bans.json` (and a short-lived `zoraxy_bans.json.tmp`, or `zoraxy_bans.json.corrupt-<time>` if the file was ever unreadable), `cloudflare_pending.json` (blocks Cloudflare still has to take; same rules) and, from v0.3.3, the action history `zoraxy_actions.jsonl` (mode 600, at most about 10 MB with its one rotated copy `zoraxy_actions.jsonl.1`; it holds only what the journal already shows, no credentials).
 - **Safe by default.** It ships disabled and in dry-run, so it does nothing until you turn it on and turn dry-run off.
 - **Reporting a vulnerability:** see [SECURITY.md](SECURITY.md).
 
@@ -467,8 +470,9 @@ v0.3.0 predates the release build recipe and will not match.
   application you run legitimately serves one of the families' paths, untick the family or add the path to the never-ban list. The older `/.vscode/`, `/.idea/` and `/.config/` patterns match anywhere in the path, so someone
   reading a repository that contains those folders through a git forge can be flagged; the families added in v0.3.5 and v0.4.0 for agent configuration, CI and panels match at the site root only.
 - **At most three Cloudflare accounts and five domains (zones) per account.** Each account uses one IP list (the Free plan allows one per account) and each domain needs one free custom-rule slot. Multi-account support has been
-  tested against a simulated Cloudflare, not against real second and third accounts; please report how it goes (see [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)). If one account is down when an address is blocked, that account is not
-  retried for that address until the re-block cooldown (default 24 hours) passes; the others hold it meanwhile.
+  tested against a simulated Cloudflare, not against real second and third accounts; please report how it goes (see [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)). If one account is down when an address is blocked, that account
+  is retried in the background until it takes the block; the others hold it meanwhile.
+- **The first few requests of a sweep are always served.** The plugin learns of a scanner from Zoraxy's access log, so it can only act after the first request has been answered (about half a second at most).
 - **No manual "unblock this IP" button.** Remove the address from the Cloudflare list and from the Zoraxy access rules by hand (see [Troubleshooting](#troubleshooting)).
 - **The Recent actions table shows the last 200 actions.** From v0.3.3 it is restored from `zoraxy_actions.jsonl` after a restart (on v0.3.2 and earlier it was in memory only and a restart emptied it). The journal remains the other durable record.
 - **Detection is deliberately narrow** (see [How it works](#how-it-works)): a few path families, exploit patterns and error bursts. It is a reflex against scanners, not a full WAF.

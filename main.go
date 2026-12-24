@@ -33,8 +33,9 @@ const (
 	UI_PATH      = "/ui"
 	EVENT_PATH   = "/events"
 	CONFIG_FILE  = "cloudflarewaf.json"
-	BANS_FILE    = "zoraxy_bans.json"     // what the plugin banned in Zoraxy, and when (for expiry)
-	ACTIONS_FILE = "zoraxy_actions.jsonl" // append-only action history (one JSON object per line), restored on start
+	BANS_FILE    = "zoraxy_bans.json"        // what the plugin banned in Zoraxy, and when (for expiry)
+	PENDING_FILE = "cloudflare_pending.json" // blocks Cloudflare still has to take (sent in the background, retried)
+	ACTIONS_FILE = "zoraxy_actions.jsonl"    // append-only action history (one JSON object per line), restored on start
 )
 
 //go:embed www/*
@@ -135,8 +136,10 @@ func main() {
 		NewZoraxyClient:     newZoraxyClient,
 		Bans:                bans,
 		History:             blocker.OpenHistoryStore(ACTIONS_FILE, 5<<20), // about 10 MB at most with its one rotated copy
+		PendingFile:         PENDING_FILE,
 	}
 	blk := blocker.New(deps, checker)
+	go blk.RunCloudflare(context.Background())
 	go pruneExpiredForever(blk)
 
 	tailer := startLogTailer(cfgStore, blk)

@@ -168,6 +168,7 @@ func live() *settings {
 
 func (h *harness) submit(ip string) Action {
 	h.b.Submit(context.Background(), Candidate{IP: ip, Reason: "sensitive-path probe (vcs): /.git/config", Source: "logtail"})
+	drain(h.b)
 	hist := h.b.History()
 	return hist[len(hist)-1]
 }

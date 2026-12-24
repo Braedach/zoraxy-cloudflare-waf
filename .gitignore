@@ -42,6 +42,9 @@ cloudflarewaf.json
 zoraxy_bans.json
 zoraxy_bans.json.tmp
 zoraxy_bans.json.corrupt-*
+cloudflare_pending.json
+cloudflare_pending.json.tmp
+cloudflare_pending.json.corrupt-*
 
 # Action history written by the plugin (v0.3.3 and later)
 zoraxy_actions.jsonl

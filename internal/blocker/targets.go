@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,9 @@ func targetName(t Target) string {
 	return t.Label + ":" + t.IPListName
 }
 
+// targetKey identifies an account's list across restarts and settings changes.
+func targetKey(t Target) string { return t.AccountKey + "/" + t.IPListName }
+
 func shortZone(z string) string {
 	if len(z) > 8 {
 		return z[:8]
@@ -62,20 +66,36 @@ func shortZone(z string) string {
 
 // blockAtCloudflare blocks the IP at every configured target and combines the outcomes. With one target the result is that
 // target's own result unchanged. With several, one failing target never stops the others: the layer is "partial" when some
-// worked and some did not, and the detail says which. Caller holds cfMu.
-func (b *Blocker) blockAtCloudflare(ctx context.Context, ip string, c Candidate) layerResult {
+// worked and some did not, and the detail says which. only limits a retry to those targets (nil = all). The second result is the
+// targets that do not hold the address and should be retried. Caller holds cfMu.
+func (b *Blocker) blockAtCloudflare(ctx context.Context, ip string, c Candidate, only []string) (layerResult, []string) {
 	ts := b.targets()
 	if len(ts) == 0 {
-		return layerResult{state: layerOff, detail: "cloudflare credentials not configured"}
+		return layerResult{state: layerOff, detail: "cloudflare credentials not configured"}, nil
 	}
-	if len(ts) == 1 {
-		return b.blockAtTarget(ctx, ip, c, ts[0])
+	var failed []string
+	try := func(t Target) layerResult {
+		tctx, cancel := context.WithTimeout(ctx, targetTimeout)
+		defer cancel()
+		r := b.blockAtTarget(tctx, ip, c, t)
+		// Not layerPartial: there the address is on the list and only a zone's rule is missing, which a retry cannot fix.
+		if r.state == layerFailed || r.state == layerListFull {
+			failed = append(failed, targetKey(t))
+		}
+		return r
+	}
+	if len(ts) == 1 && (only == nil || slices.Contains(only, targetKey(ts[0]))) {
+		r := try(ts[0])
+		return r, failed
 	}
 
 	var parts []string
 	good, bad, absent, full := 0, 0, 0, 0
 	for _, t := range ts {
-		r := b.blockAtTarget(ctx, ip, c, t)
+		if only != nil && !slices.Contains(only, targetKey(t)) {
+			continue
+		}
+		r := try(t)
 		switch r.state {
 		case layerOK:
 			good++
@@ -95,15 +115,15 @@ func (b *Blocker) blockAtCloudflare(ctx context.Context, ip string, c Candidate)
 	detail := strings.Join(parts, "; ")
 	switch {
 	case bad == 0 && good > 0:
-		return layerResult{state: layerOK, detail: detail}
+		return layerResult{state: layerOK, detail: detail}, failed
 	case bad == 0 && good == 0:
-		return layerResult{state: layerOff, detail: "cloudflare credentials not configured"}
+		return layerResult{state: layerOff, detail: "cloudflare credentials not configured"}, failed
 	case good > 0:
-		return layerResult{state: layerPartial, detail: detail}
+		return layerResult{state: layerPartial, detail: detail}, failed
 	case full == bad:
-		return layerResult{state: layerListFull, detail: detail}
+		return layerResult{state: layerListFull, detail: detail}, failed
 	default:
-		return layerResult{state: layerFailed, detail: detail}
+		return layerResult{state: layerFailed, detail: detail}, failed
 	}
 }
 
@@ -187,7 +207,7 @@ func (b *Blocker) pruneCloudflare(ctx context.Context, cutoff time.Time, days in
 	var removed []string
 	seen := map[string]bool{}
 	for _, t := range b.targets() {
-		key := t.AccountKey + "/" + t.IPListName
+		key := targetKey(t)
 		if seen[key] {
 			continue
 		}
