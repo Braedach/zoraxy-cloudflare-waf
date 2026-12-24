@@ -16,7 +16,7 @@ func newGuard(t *testing.T, submit func(Detection)) *Guard {
 	return New(
 		func() bool { return true },
 		func(uri string) (string, bool) { return "probe: " + uri, strings.HasPrefix(uri, "/.env") },
-		func(ip string) (string, bool) { return ip, !strings.HasPrefix(ip, "192.168.") && ip != "" },
+		func(ip string) (string, bool) { return ip, !strings.HasPrefix(ip, "127.") && ip != "" },
 		submit)
 }
 
@@ -61,7 +61,7 @@ func TestTheHoldEnds(t *testing.T) {
 
 func TestDoubtLetsTheRequestThrough(t *testing.T) {
 	g := newGuard(t, func(Detection) { t.Error("submitted") })
-	for _, c := range [][2]string{{"192.168.1.2", "/.env"}, {"", "/.env"}, {scanner, ""}} {
+	for _, c := range [][2]string{{"127.0.0.1", "/.env"}, {"", "/.env"}, {scanner, ""}} {
 		if code := ask(g, c[0], c[1]).Code; code != statusSkip {
 			t.Errorf("%v answered %d", c, code)
 		}
