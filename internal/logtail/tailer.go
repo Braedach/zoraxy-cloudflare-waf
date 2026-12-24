@@ -77,8 +77,12 @@ var probePatterns = []struct {
 	// (8 to 101 requests each) asked for these.
 	{"exploit-endpoints", regexp.MustCompile(`(?i)/vendor/(phpunit|laravel-filemanager)(/|$|\?)|/_ignition/|/debug/default/|/wp-json/gravitysmtp/|/ps-[0-9a-f]{8,}-[0-9a-f]+-notfound`)},
 	// php-diagnostics: phpinfo pages. A person never needs one from the public internet; an admin who does can untick the
-	// family or list the path. /info.php is matched at the root only (a deeper info.php is more likely an ordinary page).
-	{"php-diagnostics", regexp.MustCompile(`(?i)/(phpinfo|php[-_]?info|_phpinfo|pinfo)\.php(?:\?|$)|^/info\.php(?:\?|$)|/_profiler/phpinfo|/phpinfo(?:[/?]|$)`)},
+	// family or list the path. /info.php and the short names /php.php, /i.php and /pi.php are matched at the root only (deeper they are more likely
+	// ordinary pages). The short names are how one widely used scan list opens, so without them its first requests were served.
+	{"php-diagnostics", regexp.MustCompile(`(?i)/(phpinfo|php[-_]?info|_phpinfo|pinfo)\.php(?:\?|$)|^/(info|php|i|pi)\.php(?:\?|$)|/_profiler/phpinfo|/phpinfo(?:[/?]|$)`)},
+	// app-config: configuration files with passwords in them, and editor or backup copies of PHP files, which a server hands out as
+	// text. At the site root and in the frameworks' own folders only, so a git forge showing a repository is not affected.
+	{"app-config", regexp.MustCompile(`(?i)^/(app/)?config/((parameters|database|databases|secrets)\.ya?ml|settings\.inc\.php)(?:\?|$)|^/(parameters\.ya?ml|robomongo\.json|cpanel\.config|redis\.conf|dump\.rdb|\.my\.cnf|\.dev\.vars|sites/default/settings\.php|app/etc/(env\.php|local\.xml))(?:\?|$)|^/[^?]*\.php(\.(bak|old|save|swp|orig)|~)(?:\?|$)`)},
 	// panel-and-debug: hosting-panel proxy paths and framework or server debug endpoints, at the site root only.
 	{"panel-and-debug", regexp.MustCompile(`(?i)/___proxy_subdomain_(whm|cpanel|webmail)|^/(server-status|_profiler|telescope/requests|trace\.axd|@vite/env)(?:[/?]|$)`)},
 }
@@ -379,6 +383,27 @@ func (t *Tailer) currentLogPath() string {
 	return filepath.Join(t.cfg.LogDir, fmt.Sprintf("zr_%d-%d.log", now.Year(), int(now.Month())))
 }
 
+// probeReason gives the ban reason for a sensitive path, under the operator's current settings.
+func (t *Tailer) probeReason(uri string) (string, bool) {
+	label, ok := matchProbePathWith(uri, t.probes.Load())
+	if !ok {
+		return "", false
+	}
+	if len(uri) > 60 {
+		uri = uri[:60] + "..."
+	}
+	return fmt.Sprintf("sensitive-path probe (%s): %s", label, uri), true
+}
+
+// MatchURI judges a request URI by the same rules as a log line, before the request is served. The 4xx/5xx threshold has no part in
+// it: that needs the answers.
+func (t *Tailer) MatchURI(uri string) (string, bool) {
+	if exploitRe.MatchString(uri) {
+		return "exploit-pattern-match in request line", true
+	}
+	return t.probeReason(uri)
+}
+
 func (t *Tailer) handleLine(line string) {
 	t.linesRead.Add(1)
 	clientMatch := clientRe.FindStringSubmatch(line)
@@ -394,13 +419,9 @@ func (t *Tailer) handleLine(line string) {
 	}
 
 	if req := reqRe.FindStringSubmatch(line); req != nil {
-		if label, ok := matchProbePathWith(req[2], t.probes.Load()); ok {
-			path := req[2]
-			if len(path) > 60 {
-				path = path[:60] + "..."
-			}
+		if reason, ok := t.probeReason(req[2]); ok {
 			t.candidates.Add(1)
-			t.onEvent(Candidate{IP: ip, Reason: fmt.Sprintf("sensitive-path probe (%s): %s", label, path)})
+			t.onEvent(Candidate{IP: ip, Reason: reason})
 			return
 		}
 	}

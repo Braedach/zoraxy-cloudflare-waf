@@ -232,6 +232,11 @@
       A bare <code>/*</code> is refused. Save fails with a message if an entry is not valid.</div>
   </fieldset>
 
+  <fieldset>
+    <legend>Refuse scanners before they are served</legend>
+    <div id="inlineState" class="limits"></div>
+  </fieldset>
+
   <div id="acctTabs" class="tabs"></div>
   <div id="panel0">
   <fieldset>
@@ -468,7 +473,8 @@ const PROBE_CATEGORIES = [
   { id: "credential-file", text: "Files named like credentials", ex: "credentials.json, client_secret…, service-account…" },
   { id: "ssh-key", text: "SSH private keys", ex: "id_rsa, id_ed25519, id_ecdsa" },
   { id: "exploit-endpoints", text: "Known exploit endpoints", ex: "/vendor/phpunit/…, /_ignition/, /debug/default/, /vendor/laravel-filemanager, /wp-json/gravitysmtp/, scanner canary paths (…-notfound)" },
-  { id: "php-diagnostics", text: "PHP diagnostics pages", ex: "phpinfo.php, php-info.php, /phpinfo, /info.php (root only), /_profiler/phpinfo" },
+  { id: "php-diagnostics", text: "PHP diagnostics pages", ex: "phpinfo.php, php-info.php, /phpinfo, /info.php, /php.php, /i.php, /pi.php (root only), /_profiler/phpinfo" },
+  { id: "app-config", text: "Application configuration and PHP backup copies", ex: "/config/database.yml, /app/config/parameters.yml, /sites/default/settings.php, /app/etc/env.php, /.my.cnf, config.php.bak" },
   { id: "panel-and-debug", text: "Hosting-panel and debug endpoints (site root only)", ex: "/___proxy_subdomain_cpanel, /server-status, /_profiler, /telescope/requests, /trace.axd, /@vite/env" },
 ];
 
@@ -596,6 +602,13 @@ function fillHistory(history) {
   });
 }
 
+function showInlineState(asked, refused) {
+  document.getElementById("inlineState").textContent = asked
+    ? "On. Since the plugin started, Zoraxy has asked about " + asked + " request(s) and " + refused + " were refused before they reached an application."
+    : "Not in use: Zoraxy has not asked about any request since the plugin started. To switch it on (Zoraxy 3.3.6 or newer), open Plugins in Zoraxy, " +
+      "choose the tag of your public hosts and add this plugin to it. Until then scanners are banned after their first request has been served.";
+}
+
 // Only the initial load fills the form fields. The periodic poll must not, or it wipes whatever
 // the user has typed but not saved yet (e.g. account/zone IDs) every few seconds.
 function refresh(fillFields) {
@@ -609,6 +622,7 @@ function refresh(fillFields) {
       updateEnabledGate(!!(cfg.cloudflare_api_token && cfg.cloudflare_account_id && cfg.cloudflare_zone_id));
     }
     showRcBanner(data.build_label);
+    showInlineState(data.inline_asked, data.inline_refused);
     fillHistory(data.history);
   }).catch(e => console.error(e));
 }

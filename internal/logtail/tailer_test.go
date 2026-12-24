@@ -39,6 +39,9 @@ func TestProbePaths_Flagged_RegardlessOfStatus(t *testing.T) {
 		"/%2e%67it/config",     // percent-encoded ".git"
 		"/%2E%65nv",            // percent-encoded ".env"
 		"/sub/dir/.git/config", // not only at the root
+		"/php.php", "/i.php", "/pi.php?x=1",
+		"/app/config/parameters.yml", "/config/database.yml", "/config/secrets.yml", "/config/settings.inc.php", "/sites/default/settings.php",
+		"/app/etc/env.php", "/app/etc/local.xml", "/.my.cnf", "/.dev.vars", "/dump.rdb", "/config.php.bak", "/old/wp-config.php~",
 	}
 	for _, status := range []int{200, 307, 404} { // SPA fallbacks answer 200/307, real 404s answer 404
 		for _, p := range paths {
@@ -67,7 +70,8 @@ func TestProbePaths_LegitimatePathsAreNeverFlagged(t *testing.T) {
 		"/o/r/src/branch/main/.boto", "/o/r/tree/main/.circleci/config.yml", // a git forge showing a repository: not a scanner
 		"/.claudeish", "/.cursorrules-doc", "/mcp.json", "/.githubusercontent", "/s3cfg", "/.boto3",
 		"/environment", "/.environment", "/.envrc", "/app.env.js",
-		"/config.json", "/manifest.json", "/package.json",
+		"/config.json", "/manifest.json", "/package.json", "/config.yaml", "/console/", "/server", "/test.php", "/blog/i.php", "/api.php",
+		"/config/app.yml", "/settings.php", "/docs/redis.conf", "/o/r/src/branch/main/config/database.yml", "/o/r/raw/main/app/etc/env.php",
 		"/wp-login.php", "/xmlrpc.php", // deliberately not covered - see probePatterns (phpinfo moved to the php-diagnostics family in v0.3.6)
 		"/backup.zip", "/dump.tar.gz", "/db.sql.gz",
 		"/api/credentialsbackup", "/users/credentials", // no .json/.xml/... extension
@@ -183,7 +187,7 @@ func mustSettings(t *testing.T, disabled, allow []string) *ProbeSettings {
 }
 
 func TestProbeCategories_ListIsStableAndComplete(t *testing.T) {
-	want := []string{"vcs", "dotenv", "tool-or-cloud-dir", "credential-dotfile", "agent-config", "ci-config", "credential-file", "ssh-key", "exploit-endpoints", "php-diagnostics", "panel-and-debug"}
+	want := []string{"vcs", "dotenv", "tool-or-cloud-dir", "credential-dotfile", "agent-config", "ci-config", "credential-file", "ssh-key", "exploit-endpoints", "php-diagnostics", "app-config", "panel-and-debug"}
 	got := ProbeCategories()
 	if len(got) != len(want) {
 		t.Fatalf("categories = %v, want %v (the settings page lists these; update both)", got, want)
@@ -430,6 +434,7 @@ func TestNewFamilies_EachHasItsOwnSwitch(t *testing.T) {
 	for fam, p := range map[string]string{
 		"exploit-endpoints": "/_ignition/execute-solution",
 		"php-diagnostics":   "/phpinfo.php",
+		"app-config":        "/config/database.yml",
 		"panel-and-debug":   "/server-status",
 	} {
 		l := line("203.0.113.9", "UA", "GET", p, 200)
@@ -457,5 +462,27 @@ func TestPollInterval_DefaultIsHalfASecond(t *testing.T) {
 	}
 	if got := New(Config{PollInterval: 3 * time.Second}, func(Candidate) {}).cfg.PollInterval; got != 3*time.Second {
 		t.Errorf("an explicit poll interval must be kept, got %v", got)
+	}
+}
+
+// The question asked before a request is served must get the same answer as the log line written after it, settings included.
+func TestMatchURIAgreesWithTheLog(t *testing.T) {
+	tl := New(Config{Threshold: 30, WindowSeconds: 60}, func(Candidate) {})
+	for uri, want := range map[string]string{
+		"/.git/config":       "sensitive-path probe (vcs): /.git/config",
+		"/x?f=../etc/passwd": "exploit-pattern-match in request line",
+		"/":                  "",
+		"/config.json":       "",
+	} {
+		reason, ok := tl.MatchURI(uri)
+		if reason != want || ok != (want != "") {
+			t.Errorf("%s: %q %v", uri, reason, ok)
+		}
+	}
+	tl.SetProbeSettings(NewProbeSettings([]string{"vcs"}, []string{"/.env"}))
+	for _, uri := range []string{"/.git/config", "/.env"} {
+		if _, ok := tl.MatchURI(uri); ok {
+			t.Errorf("%s flagged against the operator's settings", uri)
+		}
 	}
 }

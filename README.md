@@ -80,9 +80,10 @@ growing without limit; if it still fills inside that window, additions fail soft
 
 ## How it works
 
-This is a `PluginType_Utilities` plugin — it never registers a static/dynamic capture
-path, so it's never in the live proxy request path. It has two independent detectors that
-both feed a single decision funnel (`internal/blocker`):
+Until you assign the plugin to a tag in Zoraxy it is never in the live request path: it follows Zoraxy's log and bans what it
+finds there. Assigned to a tag, it is also asked about each request before that request is served, see
+[Refusing scanners before they are served](#refusing-scanners-before-they-are-served). Its detectors all feed a single decision
+funnel (`internal/blocker`):
 
 1. **Log tailer** (`internal/logtail`) follows Zoraxy's current-month
    `zr_YYYY-M.log`, reading the `[client: ip]`, request-path and status-code fields Zoraxy
@@ -98,7 +99,7 @@ both feed a single decision funnel (`internal/blocker`):
      repository (`/owner/repo/src/branch/main/.github/…`) is never flagged — credential-named files (`credentials.json`, `client_secret.json`,
      `service-account.yaml`, …), SSH keys (`id_rsa`, `id_ed25519`, …) and, new in v0.4.0, **known exploit endpoints** (`/vendor/phpunit/…`, `/_ignition/`,
      `/debug/default/`, `/vendor/laravel-filemanager`, `/wp-json/gravitysmtp/`, scanner `…-notfound` canary paths), **PHP diagnostics pages** (`phpinfo.php`, `php-info.php`, `/phpinfo`,
-     `/_profiler/phpinfo`, `/info.php` at the root) and **hosting-panel and debug endpoints** at the site root (`/___proxy_subdomain_cpanel`, `/server-status`, `/_profiler`,
+     `/_profiler/phpinfo`, `/info.php`, `/php.php`, `/i.php` and `/pi.php` at the root), **application configuration and PHP backup copies** (`/config/database.yml`, `/sites/default/settings.php`, `/.my.cnf`, `config.php.bak`, …; at the root and in the frameworks' own folders only) and **hosting-panel and debug endpoints** at the site root (`/___proxy_subdomain_cpanel`, `/server-status`, `/_profiler`,
      `/telescope/requests`, `/trace.axd`, `/@vite/env`). Each family has its own switch on the settings page, and a never-ban list covers anything else. Matching is on the request path only,
      case-insensitive, and also on the percent-decoded path;
    - more than the configured number of **4xx/5xx responses** in the configured window.
@@ -233,6 +234,24 @@ account ID and zone ID are all set, or **Also ban in Zoraxy** is ticked (Zoraxy-
   exist yet, then adds the IP. Until then Cloudflare shows nothing new; that is expected.
 
 Review what it *would* have done (below) before turning Dry run off.
+
+### Refusing scanners before they are served
+
+By default a scanner is banned after its first recognised request has been answered. To refuse that request as well, **assign the
+plugin to the tag of your public hosts**: in Zoraxy open **Plugins**, choose the tag under *Plugin Map*, select this plugin and move
+it to the assigned list. It takes effect at once and removing it there undoes it. The plugin's page shows how many requests Zoraxy
+has asked about and how many were refused.
+
+- Zoraxy then asks the plugin about every request to hosts with that tag. A request for a recognised path gets `403` and never reaches
+  your application, and the address is refused from then on, while the normal ban follows within milliseconds. The access log shows
+  `[router:plugin-deny:com.braedach.zoraxy.cloudflarewaf:probe]`.
+- The rules are the same as for the log: the same families, switches and never-ban list. It works only while the plugin is live (not
+  in dry run), and private and Cloudflare addresses are never refused. The 4xx/5xx threshold still works from the log.
+- **Zoraxy 3.3.6 or newer** refuses the request. Zoraxy 3.3.5 does not know that answer and serves the one recognised request, but the ban still
+  follows at once instead of half a second later.
+- **Cost:** about 0.2 ms a request on the test bench. **If the plugin stops, requests pass** as if it were not assigned. Zoraxy sets no
+  time limit on the question, so a plugin that hung without exiting would hold up those hosts; the handler therefore never waits for
+  a ban, Cloudflare or the disk. Unassign the plugin, or disable it, if you ever suspect that.
 
 ### Names: IP list vs WAF rule
 
@@ -479,7 +498,8 @@ v0.3.0 predates the release build recipe and will not match.
 - **At most three Cloudflare accounts and five domains (zones) per account.** Each account uses one IP list (the Free plan allows one per account) and each domain needs one free custom-rule slot. Multi-account support has been
   tested against a simulated Cloudflare, not against real second and third accounts; please report how it goes (see [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)). If one account is down when an address is blocked, that account
   is retried in the background until it takes the block; the others hold it meanwhile.
-- **The first few requests of a sweep are always served.** The plugin learns of a scanner from Zoraxy's access log, so it can only act after the first request has been answered (about half a second at most).
+- **What a scanner asks for before its first recognised path is served.** On hosts [assigned to the plugin](#refusing-scanners-before-they-are-served) the recognised request itself is refused; elsewhere it is served too, with whatever follows in the next half second, because the plugin learns of it from the access log.
+- **Crawlers that only download a site's own files are not recognised.** Some fetch a page and then every script it names, looking for keys in them. They ask for nothing unusual, so no path rule catches them.
 - **No manual "unblock this IP" button.** Remove the address from the Cloudflare list and from the Zoraxy access rules by hand (see [Troubleshooting](#troubleshooting)).
 - **The Recent actions table shows the last 200 actions.** From v0.3.3 it is restored from `zoraxy_actions.jsonl` after a restart (on v0.3.2 and earlier it was in memory only and a restart emptied it). The journal remains the other durable record.
 - **Detection is deliberately narrow** (see [How it works](#how-it-works)): a few path families, exploit patterns and error bursts. It is a reflex against scanners, not a full WAF.
