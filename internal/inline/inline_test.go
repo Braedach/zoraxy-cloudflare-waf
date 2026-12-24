@@ -109,3 +109,26 @@ func TestTheHeldListIsBounded(t *testing.T) {
 		t.Errorf("%d addresses held", n)
 	}
 }
+
+func TestWatchEndsAStuckPluginOnly(t *testing.T) {
+	release := make(chan struct{})
+	hang := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer hang.Close()
+	defer close(release)
+	healthy := httptest.NewServer(http.HandlerFunc(newGuard(t, func(Detection) {}).ServeSniff))
+	defer healthy.Close()
+
+	stuck, wrong := make(chan error, 1), make(chan error, 1)
+	go Watch(healthy.URL, 5*time.Millisecond, time.Second, func(err error) { wrong <- err })
+	go Watch(hang.URL, 5*time.Millisecond, 50*time.Millisecond, func(err error) { stuck <- err })
+	select {
+	case <-stuck:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stuck plugin was not noticed")
+	}
+	select {
+	case err := <-wrong:
+		t.Fatalf("a healthy plugin was called stuck: %v", err)
+	default:
+	}
+}

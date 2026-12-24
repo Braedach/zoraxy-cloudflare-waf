@@ -127,7 +127,9 @@ func (g *Guard) isHeld(ip string) bool {
 
 // ServeSniff is the endpoint Zoraxy calls for each request.
 func (g *Guard) ServeSniff(w http.ResponseWriter, r *http.Request) {
-	g.asked.Add(1)
+	if r.Header.Get("X-Zoraxy-RequestID") != "" { // not our own watchdog
+		g.asked.Add(1)
+	}
 	// Only the two fields needed are decoded. The payload also carries the visitor's headers, cookies included: never log it.
 	var req struct {
 		ClientIP   string `json:"client_ip"`

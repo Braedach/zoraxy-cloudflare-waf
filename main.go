@@ -156,6 +156,13 @@ func main() {
 
 	serverAddr := "127.0.0.1:" + strconv.Itoa(runtimeCfg.Port)
 	log.Printf("zoraxy-cloudflare-waf listening on %s", serverAddr)
+	go func() {
+		time.Sleep(10 * time.Second)
+		inline.Watch("http://"+serverAddr+SNIFF_PATH+"/", 5*time.Second, 2*time.Second, func(err error) {
+			log.Fatalf("inline: this plugin no longer answers Zoraxy (%v); stopping, so that visitors are not kept waiting. "+
+				"Nothing is banned until it is started again: switch it off and on under Plugins in Zoraxy", err)
+		})
+	}()
 	if err := http.ListenAndServe(serverAddr, nil); err != nil {
 		panic(err)
 	}

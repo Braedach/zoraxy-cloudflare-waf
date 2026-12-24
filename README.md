@@ -251,7 +251,8 @@ has asked about and how many were refused.
   follows at once instead of half a second later.
 - **Cost:** about 0.2 ms a request on the test bench. **If the plugin stops, requests pass** as if it were not assigned. Zoraxy sets no
   time limit on the question, so a plugin that hung without exiting would hold up those hosts; the handler therefore never waits for
-  a ban, Cloudflare or the disk. Unassign the plugin, or disable it, if you ever suspect that.
+  a ban, Cloudflare or the disk, and a plugin that no longer answers itself stops within about 20 seconds, after which requests pass. (A
+  process frozen from outside cannot do that.) Taking the plugin off the tag ends the wait at once; new requests are then served.
 
 ### Names: IP list vs WAF rule
 
