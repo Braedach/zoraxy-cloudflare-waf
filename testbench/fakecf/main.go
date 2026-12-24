@@ -7,6 +7,7 @@
 //
 // accounts.json: {"accounts":{"<account id>":{"token":"...","zones":["<zone id>"],"list_quota":1,"rule_slots":5,"lists":["existing_list"]}}}
 // Control: POST /_ctl {"account":"<id>","fail":"403|500|none"}   GET /_state
+// {"account":"<id>","delayms":750} also makes every answer that slow, for all accounts (0 = off).
 package main
 
 import (
@@ -68,6 +69,7 @@ type server struct {
 	zones    map[string]string   // zone -> account
 	rulesets map[string]*ruleset // zone -> custom-phase ruleset (absent = none yet)
 	seq      int
+	delay    time.Duration // wait before every answer, like the round trip to the real API
 }
 
 func (s *server) id(p string) string { s.seq++; return fmt.Sprintf("%s%04d", p, s.seq) }
@@ -104,6 +106,14 @@ func (s *server) accountFor(r *http.Request, id string) (*account, int) {
 }
 
 func (s *server) handle(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	delay := s.delay
+	s.mu.Unlock()
+	select {
+	case <-time.After(delay):
+	case <-r.Context().Done():
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
@@ -315,6 +325,7 @@ func (s *server) control(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Account, Fail, SeedRule, Zone, Expression, Description, AgeList, AgeIP string
 		AgeDays                                                                int
+		DelayMS                                                                *int
 	}
 	body, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(body, &req)
@@ -324,6 +335,8 @@ func (s *server) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case req.DelayMS != nil:
+		s.delay = time.Duration(*req.DelayMS) * time.Millisecond
 	case req.SeedRule != "": // put someone else's rule in a zone (to test conflicts)
 		rs := s.rulesets[req.Zone]
 		if rs == nil {

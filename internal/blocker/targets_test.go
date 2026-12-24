@@ -94,6 +94,7 @@ func buildMulti(t *testing.T, s *settings, specs ...tspec) *multi {
 
 func (m *multi) submit(ip string) Action {
 	m.b.Submit(context.Background(), Candidate{IP: ip, Reason: "sensitive-path probe (vcs): /.git/config", Source: "logtail"})
+	drain(m.b)
 	h := m.b.History()
 	return h[len(h)-1]
 }
@@ -241,6 +242,7 @@ func TestMulti_ATargetWithoutCredentialsIsSimplySkipped(t *testing.T) {
 	b := New(Deps{GetEnabled: func() bool { return s.enabled }, GetDryRun: func() bool { return false }, GetTTL: func() time.Duration { return time.Hour },
 		GetTargets: func() []Target { return targets }}, ipfilter.NewChecker())
 	b.Submit(context.Background(), Candidate{IP: "203.0.113.9", Reason: "x", Source: "logtail"})
+	drain(b)
 	h := b.History()
 	if a := h[len(h)-1]; a.Result != "blocked" {
 		t.Fatalf("an unconfigured extra account must not turn a good block into a failure: %+v", a)
