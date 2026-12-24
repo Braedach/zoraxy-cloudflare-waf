@@ -2,6 +2,9 @@
 
 This guide covers what v0.4.0 changes, how to install it, how to **mitigate** a problem without going back, how to **roll back**, and what was tested. Read "Is it a breaking change?" first.
 
+> **Going to v0.6.0 (25 December 2026)?** Follow the same install and rollback steps, with `v0.6.0` in the two download addresses. There are no new settings. Then switch the new part on: assign the plugin to
+> a tag, as in [the README](../README.md#refusing-scanners-before-they-are-served). To undo it, take the plugin off the tag first (that works at once), then put the old binary back.
+
 > **Going to v0.5.0 (24 December 2026)?** Follow the same install and rollback steps, with `v0.5.0` in the two download addresses and `0.5.0` in the backup names. There are no new settings and nothing to migrate, so
 > steps 5 and 6 of "Install" are not needed if you already run v0.4.0. What changes: the ban in Zoraxy is made before the Cloudflare calls, and a block Cloudflare did not take is retried in the background
 > (see the [changelog](../CHANGELOG.md)). Waiting blocks are kept in `cloudflare_pending.json`; v0.4.0 ignores that file, so after a rollback you can delete it.

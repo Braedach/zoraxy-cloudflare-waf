@@ -1,5 +1,5 @@
-// Command zoraxy-cloudflare-waf is a Zoraxy plugin (PluginType_Utilities - it never sits
-// in the live proxy path) that watches Zoraxy's own access log and blacklist events for
+// Command zoraxy-cloudflare-waf is a Zoraxy plugin (PluginType_Router: Zoraxy asks it about
+// requests on the hosts it is assigned to, see internal/inline) that watches Zoraxy's own access log and blacklist events for
 // abusive clients, and mirrors them into a Cloudflare IP List so Cloudflare's edge blocks
 // them before they ever reach this reverse proxy again.
 //
@@ -21,6 +21,7 @@ import (
 
 	"github.com/Braedach/zoraxy-cloudflare-waf/internal/blocker"
 	"github.com/Braedach/zoraxy-cloudflare-waf/internal/cloudflare"
+	"github.com/Braedach/zoraxy-cloudflare-waf/internal/inline"
 	"github.com/Braedach/zoraxy-cloudflare-waf/internal/ipfilter"
 	"github.com/Braedach/zoraxy-cloudflare-waf/internal/logtail"
 	"github.com/Braedach/zoraxy-cloudflare-waf/internal/zoraxy"
@@ -32,6 +33,8 @@ const (
 	PLUGIN_ID    = "com.braedach.zoraxy.cloudflarewaf"
 	UI_PATH      = "/ui"
 	EVENT_PATH   = "/events"
+	SNIFF_PATH   = "/sniff"   // Zoraxy asks here whether a request may pass (hosts whose tag the plugin is assigned to)
+	CAPTURE_PATH = "/capture" // never used, but Zoraxy only asks a plugin that names one
 	CONFIG_FILE  = "cloudflarewaf.json"
 	BANS_FILE    = "zoraxy_bans.json"        // what the plugin banned in Zoraxy, and when (for expiry)
 	PENDING_FILE = "cloudflare_pending.json" // blocks Cloudflare still has to take (sent in the background, retried)
@@ -53,12 +56,15 @@ func main() {
 		AuthorContact: "https://github.com/Braedach",
 		Description:   pluginDescription(),
 		URL:           "https://github.com/Braedach/zoraxy-cloudflare-waf",
-		Type:          plugin.PluginType_Utilities,
+		Type:          plugin.PluginType_Router, // only a router plugin can be assigned to a tag, which is what switches inline refusal on
 		VersionMajor:  0,
-		VersionMinor:  5,
+		VersionMinor:  6,
 		VersionPatch:  0,
 
 		UIPath: UI_PATH,
+
+		DynamicCaptureSniff:   SNIFF_PATH,
+		DynamicCaptureIngress: CAPTURE_PATH,
 
 		SubscriptionPath: EVENT_PATH,
 		SubscriptionsEvents: map[string]string{
@@ -145,10 +151,18 @@ func main() {
 	tailer := startLogTailer(cfgStore, blk)
 	applyProbeSettings(tailer, cfgStore.get())
 	registerEventSubscriber(cfgStore, blk)
-	registerUI(cfgStore, blk, newZoraxyClient, tailer)
+	guard := registerInline(cfgStore, blk, checker, tailer)
+	registerUI(cfgStore, blk, newZoraxyClient, tailer, guard)
 
 	serverAddr := "127.0.0.1:" + strconv.Itoa(runtimeCfg.Port)
 	log.Printf("zoraxy-cloudflare-waf listening on %s", serverAddr)
+	go func() {
+		time.Sleep(10 * time.Second)
+		inline.Watch("http://"+serverAddr+SNIFF_PATH+"/", 5*time.Second, 2*time.Second, func(err error) {
+			log.Fatalf("inline: this plugin no longer answers Zoraxy (%v); stopping, so that visitors are not kept waiting. "+
+				"Nothing is banned until it is started again: switch it off and on under Plugins in Zoraxy", err)
+		})
+	}()
 	if err := http.ListenAndServe(serverAddr, nil); err != nil {
 		panic(err)
 	}
@@ -209,6 +223,27 @@ func applyProbeSettings(t *logtail.Tailer, c Config) {
 	t.SetProbeSettings(logtail.NewProbeSettings(disabled, allow))
 }
 
+// registerInline answers Zoraxy's question about each request on the hosts the plugin is assigned to. Nobody is asked, and nothing
+// changes, until the operator assigns the plugin to a tag in Zoraxy.
+func registerInline(cfgStore *configStore, blk *blocker.Blocker, checker *ipfilter.Checker, tailer *logtail.Tailer) *inline.Guard {
+	g := inline.New(
+		func() bool { c := cfgStore.get(); return c.Enabled && !c.DryRun },
+		tailer.MatchURI,
+		func(s string) (string, bool) {
+			ip, ok := checker.IsValidBlockCandidate(s)
+			if !ok {
+				return "", false
+			}
+			return ip.String(), true
+		},
+		func(d inline.Detection) {
+			blk.Submit(context.Background(), blocker.Candidate{IP: d.IP, Reason: d.Reason, Source: "inline"})
+		})
+	http.HandleFunc(SNIFF_PATH+"/", g.ServeSniff)
+	http.HandleFunc(CAPTURE_PATH+"/", inline.ServeCapture)
+	return g
+}
+
 func registerEventSubscriber(cfgStore *configStore, blk *blocker.Blocker) {
 	http.HandleFunc(EVENT_PATH+"/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -242,18 +277,21 @@ func registerEventSubscriber(cfgStore *configStore, blk *blocker.Blocker) {
 	})
 }
 
-func registerUI(cfgStore *configStore, blk *blocker.Blocker, newZoraxyClient func() (*zoraxy.Client, bool), tailer *logtail.Tailer) {
+func registerUI(cfgStore *configStore, blk *blocker.Blocker, newZoraxyClient func() (*zoraxy.Client, bool), tailer *logtail.Tailer, guard *inline.Guard) {
 	uiRouter := plugin.NewPluginEmbedUIRouter(PLUGIN_ID, &wwwFS, "/www", UI_PATH)
 	uiRouter.RegisterTerminateHandler(func() {
 		log.Println("zoraxy-cloudflare-waf terminating on Zoraxy's request")
 	}, nil)
 
 	uiRouter.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		asked, refused := guard.Counts()
 		writeJSON(w, struct {
-			Config     Config           `json:"config"`
-			History    []blocker.Action `json:"history"`
-			BuildLabel string           `json:"build_label,omitempty"`
-		}{Config: redactedConfig(cfgStore.get()), History: blk.History(), BuildLabel: buildLabel})
+			Config        Config           `json:"config"`
+			History       []blocker.Action `json:"history"`
+			BuildLabel    string           `json:"build_label,omitempty"`
+			InlineAsked   int64            `json:"inline_asked"`
+			InlineRefused int64            `json:"inline_refused"`
+		}{Config: redactedConfig(cfgStore.get()), History: blk.History(), BuildLabel: buildLabel, InlineAsked: asked, InlineRefused: refused})
 	}, nil)
 
 	uiRouter.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {

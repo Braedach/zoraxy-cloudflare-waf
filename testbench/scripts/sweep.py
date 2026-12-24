@@ -20,6 +20,7 @@ PLUGIN = "com.braedach.zoraxy.cloudflarewaf"
 ADMIN, PROXY, BACKEND, CF = 18000, 18080, 18081, 9100
 ACCOUNT, ZONE, LIST = "aaaaaaaaaaaaaaaa1111", "zoneprimary000000001", "zoraxy_cf_waf_blocklist"
 HOST = "bench.example.com"
+TAG = "Bench"  # a build that can refuse requests inline is assigned to this tag; an older one cannot be and is measured without
 N, SPAN = 130, 4.0
 
 SETUP = [
@@ -29,7 +30,7 @@ SETUP = [
     ("/api/trustedproxy/add", {"ip": "127.0.0.1", "desc": "bench"}),  # these two make Zoraxy believe the
     ("/api/whitelist/trustProxy", {"id": "default", "enable": "true"}),  # forwarding header
     ("/api/blacklist/enable", {"id": "default", "enable": "true"}),
-    ("/api/proxy/add", {"type": "host", "rootname": HOST, "ep": "127.0.0.1:%d" % BACKEND, "tls": "false", "access": "default"}),
+    ("/api/proxy/add", {"type": "host", "rootname": HOST, "ep": "127.0.0.1:%d" % BACKEND, "tls": "false", "access": "default", "tags": TAG}),
 ]
 
 
@@ -129,6 +130,9 @@ def bench(binary, a, log_dir=None):
         admin = Admin()
         for path, form in SETUP:
             admin.post(path, **form)
+        spec = json.loads(subprocess.run([binary, "-introspect"], capture_output=True, check=True).stdout)
+        if spec["dynamic_capture_sniff"]:
+            admin.post("/api/plugins/groups/add", tag=TAG, plugin_id=PLUGIN)
 
         def through():
             c = http.client.HTTPConnection("127.0.0.1", PROXY, timeout=3)

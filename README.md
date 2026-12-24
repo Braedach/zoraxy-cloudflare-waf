@@ -10,7 +10,8 @@ blocks expire automatically.
 
 - **What it is:** a Zoraxy plugin that turns scanner behaviour in Zoraxy's own access log into automatic bans at Cloudflare's edge, with an optional second layer in Zoraxy's blacklist. Bans expire; it ships in dry-run.
 - **Who it is for:** anyone publishing services through Zoraxy and Cloudflare (the Free plan is enough) who wants scanners stopped in seconds without hand-copying addresses.
-- **Status:** v0.5.0 (24 December 2026), running in production since 21 September 2026 (v0.5.0 on the author's proxy since 24 December 2026), 129 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
+- **Status:** v0.6.0 (25 December 2026), running in production since 21 September 2026 (v0.5.0 on the author's proxy since 24 December 2026), 136 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
+- **New in v0.6.0:** scanners can be refused *before* they are served. Assign the plugin to a Zoraxy tag and a recognised path gets 403 without reaching your application, as does everything after it from that address. On a test bench, 34 of the 1,510 requests of 20 real sweeps were served, against 287 with v0.5.0. Needs Zoraxy 3.3.6 and one step in Zoraxy: [Refusing scanners before they are served](#refusing-scanners-before-they-are-served).
 - **New in v0.5.0:** the ban in Zoraxy is made at once instead of after the Cloudflare calls, and a block Cloudflare did not take is retried until it does. Replaying 20 real sweeps (1,510 requests) on a test bench with a simulated Cloudflare, 286 requests came before the ban instead of 1,110. No settings change.
 - **New in v0.4.0** (details, mitigation and rollback: [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)):
   - **Several Cloudflare accounts and domains:** up to three accounts and fifteen domains (a Cloudflare *zone* is one domain), each account with its own token, list, rule name and block action; one failing account never stops the others. A single-account setup is unchanged.
@@ -80,9 +81,10 @@ growing without limit; if it still fills inside that window, additions fail soft
 
 ## How it works
 
-This is a `PluginType_Utilities` plugin — it never registers a static/dynamic capture
-path, so it's never in the live proxy request path. It has two independent detectors that
-both feed a single decision funnel (`internal/blocker`):
+Until you assign the plugin to a tag in Zoraxy it is never in the live request path: it follows Zoraxy's log and bans what it
+finds there. Assigned to a tag, it is also asked about each request before that request is served, see
+[Refusing scanners before they are served](#refusing-scanners-before-they-are-served). Its detectors all feed a single decision
+funnel (`internal/blocker`):
 
 1. **Log tailer** (`internal/logtail`) follows Zoraxy's current-month
    `zr_YYYY-M.log`, reading the `[client: ip]`, request-path and status-code fields Zoraxy
@@ -98,7 +100,7 @@ both feed a single decision funnel (`internal/blocker`):
      repository (`/owner/repo/src/branch/main/.github/…`) is never flagged — credential-named files (`credentials.json`, `client_secret.json`,
      `service-account.yaml`, …), SSH keys (`id_rsa`, `id_ed25519`, …) and, new in v0.4.0, **known exploit endpoints** (`/vendor/phpunit/…`, `/_ignition/`,
      `/debug/default/`, `/vendor/laravel-filemanager`, `/wp-json/gravitysmtp/`, scanner `…-notfound` canary paths), **PHP diagnostics pages** (`phpinfo.php`, `php-info.php`, `/phpinfo`,
-     `/_profiler/phpinfo`, `/info.php` at the root) and **hosting-panel and debug endpoints** at the site root (`/___proxy_subdomain_cpanel`, `/server-status`, `/_profiler`,
+     `/_profiler/phpinfo`, `/info.php`, `/php.php`, `/i.php` and `/pi.php` at the root), **application configuration and PHP backup copies** (`/config/database.yml`, `/sites/default/settings.php`, `/.my.cnf`, `config.php.bak`, …; at the root and in the frameworks' own folders only) and **hosting-panel and debug endpoints** at the site root (`/___proxy_subdomain_cpanel`, `/server-status`, `/_profiler`,
      `/telescope/requests`, `/trace.axd`, `/@vite/env`). Each family has its own switch on the settings page, and a never-ban list covers anything else. Matching is on the request path only,
      case-insensitive, and also on the percent-decoded path;
    - more than the configured number of **4xx/5xx responses** in the configured window.
@@ -233,6 +235,25 @@ account ID and zone ID are all set, or **Also ban in Zoraxy** is ticked (Zoraxy-
   exist yet, then adds the IP. Until then Cloudflare shows nothing new; that is expected.
 
 Review what it *would* have done (below) before turning Dry run off.
+
+### Refusing scanners before they are served
+
+By default a scanner is banned after its first recognised request has been answered. To refuse that request as well, **assign the
+plugin to the tag of your public hosts**: in Zoraxy open **Plugins**, choose the tag under *Plugin Map*, select this plugin and move
+it to the assigned list. It takes effect at once and removing it there undoes it. The plugin's page shows how many requests Zoraxy
+has asked about and how many were refused.
+
+- Zoraxy then asks the plugin about every request to hosts with that tag. A request for a recognised path gets `403` and never reaches
+  your application, and the address is refused from then on, while the normal ban follows within milliseconds. The access log shows
+  `[router:plugin-deny:com.braedach.zoraxy.cloudflarewaf:probe]`.
+- The rules are the same as for the log: the same families, switches and never-ban list. It works only while the plugin is live (not
+  in dry run), and private and Cloudflare addresses are never refused. The 4xx/5xx threshold still works from the log.
+- **Zoraxy 3.3.6 or newer** refuses the request. Zoraxy 3.3.5 does not know that answer and serves the one recognised request, but the ban still
+  follows at once instead of half a second later.
+- **Cost:** about 0.2 ms a request on the test bench. **If the plugin stops, requests pass** as if it were not assigned. Zoraxy sets no
+  time limit on the question, so a plugin that hung without exiting would hold up those hosts; the handler therefore never waits for
+  a ban, Cloudflare or the disk, and a plugin that no longer answers itself stops within about 20 seconds, after which requests pass. (A
+  process frozen from outside cannot do that.) Taking the plugin off the tag ends the wait at once; new requests are then served.
 
 ### Names: IP list vs WAF rule
 
@@ -452,7 +473,7 @@ The plugin creates things in your Cloudflare account and in Zoraxy that it **doe
 
 Every release has a `SHA256SUMS` file; check it as shown in [Setup](#setup). You can also rebuild a release yourself and compare, because the builds
 are reproducible: with the Go 1.24 toolchain, `git checkout vX.Y.Z && ./build.sh release` produced binaries byte-for-byte identical to the published
-`cloudflarewaf_linux_*` files for v0.3.1 and v0.3.2 on all four architectures (checked 21 October 2026). v0.3.3, v0.3.4, v0.3.5, v0.4.0 and v0.5.0 were each built twice from clean checkouts
+`cloudflarewaf_linux_*` files for v0.3.1 and v0.3.2 on all four architectures (checked 21 October 2026). v0.3.3, v0.3.4, v0.3.5, v0.4.0, v0.5.0 and v0.6.0 were each built twice from clean checkouts
 of the release commit before publishing, with identical results, and the published files are that build (the commit is embedded in each binary: `go version -m <binary>`).
 v0.3.0 predates the release build recipe and will not match.
 
@@ -479,7 +500,8 @@ v0.3.0 predates the release build recipe and will not match.
 - **At most three Cloudflare accounts and five domains (zones) per account.** Each account uses one IP list (the Free plan allows one per account) and each domain needs one free custom-rule slot. Multi-account support has been
   tested against a simulated Cloudflare, not against real second and third accounts; please report how it goes (see [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)). If one account is down when an address is blocked, that account
   is retried in the background until it takes the block; the others hold it meanwhile.
-- **The first few requests of a sweep are always served.** The plugin learns of a scanner from Zoraxy's access log, so it can only act after the first request has been answered (about half a second at most).
+- **What a scanner asks for before its first recognised path is served.** On hosts [assigned to the plugin](#refusing-scanners-before-they-are-served) the recognised request itself is refused; elsewhere it is served too, with whatever follows in the next half second, because the plugin learns of it from the access log.
+- **Crawlers that only download a site's own files are not recognised.** Some fetch a page and then every script it names, looking for keys in them. They ask for nothing unusual, so no path rule catches them.
 - **No manual "unblock this IP" button.** Remove the address from the Cloudflare list and from the Zoraxy access rules by hand (see [Troubleshooting](#troubleshooting)).
 - **The Recent actions table shows the last 200 actions.** From v0.3.3 it is restored from `zoraxy_actions.jsonl` after a restart (on v0.3.2 and earlier it was in memory only and a restart emptied it). The journal remains the other durable record.
 - **Detection is deliberately narrow** (see [How it works](#how-it-works)): a few path families, exploit patterns and error bursts. It is a reflex against scanners, not a full WAF.
@@ -520,7 +542,7 @@ host names returned the same status as before, the 69 existing bans were kept an
   read treated as "no rules"; and a non-existent `PATCH …/items` call — items are added with `POST …/items`). The first live
   attempt then hit the account's **list quota** (Cloudflare error 10019) and stopped safely without writing anything else; that
   error is now explained in plain words, and Test Connection shows the account's lists up front.
-- *Tests:* **129 tests in 6 packages, all passing, race detector clean, `gofmt` and `go vet` clean** (v0.5.0, 24 December 2026; v0.4.0 had 116; v0.3.5, v0.3.4 and v0.3.3 had 71; v0.3.2 had 63). The Cloudflare and
+- *Tests:* **136 tests in 7 packages, all passing, race detector clean, `gofmt` and `go vet` clean** (v0.6.0, 25 December 2026; v0.5.0 had 129; v0.4.0 had 116; v0.3.5, v0.3.4 and v0.3.3 had 71; v0.3.2 had 63). The Cloudflare and
   Zoraxy clients are tested against fake servers that record every request — including that a failed read never leads to a write, that other rules are
   never resent, and that expiry only removes entries this plugin created. No network is needed. What each test proves is in [docs/TESTING.md](docs/TESTING.md).
 
