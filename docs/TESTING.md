@@ -7,8 +7,10 @@ record every request, so the tests can assert not only what the plugin sends but
 gofmt -l .                          # must print nothing
 go vet ./...
 go test -race -count=1 ./...        # the race detector matters: detectors submit concurrently
-go test -race -count=1 -v ./... | grep -c '^--- PASS'   # 136 now, 129 at v0.5.0 (116 at v0.4.0; 71 at v0.3.3 to v0.3.5; 63 at v0.3.2)
+go test -race -count=1 -v ./... | grep -c '^--- PASS'   # 136 at v0.6.0 (129 at v0.5.0; 116 at v0.4.0; 71 at v0.3.3 to v0.3.5; 63 at v0.3.2)
 ```
+
+**Result at v0.6.0 (25 December 2026, Go 1.24):** 136 passed, 0 failed, race detector clean. `testbench/scripts/inline.py` then sent the requests of one month's real access log through a private Zoraxy 3.3.6 with a simulated Cloudflare. Of the 1,510 requests of 20 real sweeps, 34 were served, against 298 with v0.5.0. Of 742 other public addresses, 648 had nothing refused; the other 94 were scanning. A plugin frozen from outside keeps visitors of the assigned hosts waiting until it is taken off the tag; one that hangs inside stops itself and the waiting requests are served.
 
 **Result at v0.5.0 (24 December 2026, Go 1.24):** 129 passed, 0 failed, race detector clean. The new tests hold a Cloudflare call open and check that a second scanner is still banned in Zoraxy, and cover the retry queue: only the failed account is retried, a restart loses nothing, and a block is dropped rather than sent if the operator lifted the ban, switched the plugin off or to dry run, or the expiry passed. `testbench/scripts/sweep.py` was also run on a private Zoraxy 3.3.5 with a simulated Cloudflare at 0.75 s per call, 130 requests in 4 s per scanner. Requests served before the ban, v0.4.0 against this version: normal 112 and 16; two scanners at once 112 and 130, against 16 and 15; Cloudflare refusing 40 and 14; Cloudflare hanging 130 and 12. `replay.py` then replayed 20 real sweeps (1,510 requests) from one month's access log at their original speed on a second host with Zoraxy 3.3.6: 1,110 requests came before the ban with v0.4.0, 286 with this version. Most of what remains is requests a scanner makes before it first asks for a path the plugin recognises.
 
@@ -17,7 +19,7 @@ go test -race -count=1 -v ./... | grep -c '^--- PASS'   # 136 now, 129 at v0.5.0
 **Result at v0.3.5 (11 November 2026, Go 1.24):** 71 passed, 0 failed, race detector clean, `gofmt` and `go vet` clean. The count is unchanged: v0.3.5 extends the existing probe tests (17 new flagged paths at three response statuses, and root-anchoring cases for forge-style URLs) without adding test functions; the new cases fail against the code without the change.
 
 **Result at v0.3.4 (26 October 2026, Go 1.24, clean checkout):** 71 passed, 0 failed, race detector clean, `gofmt` and `go vet` clean. The count is unchanged from v0.3.3: v0.3.4 changes the settings-page help text and documentation only. (At v0.3.2: 63 passed; the 8 tests added in v0.3.3 cover the action history.)
-Release binaries for v0.3.1 and v0.3.2 also rebuild byte-for-byte identical to the published files, and v0.3.3, v0.3.4, v0.3.5, v0.4.0 and v0.5.0 were each built twice from clean checkouts with identical results (see the README, "Verifying a release").
+Release binaries for v0.3.1 and v0.3.2 also rebuild byte-for-byte identical to the published files, and v0.3.3, v0.3.4, v0.3.5, v0.4.0, v0.5.0 and v0.6.0 were each built twice from clean checkouts with identical results (see the README, "Verifying a release").
 
 ## What the 136 tests prove
 

@@ -9,6 +9,8 @@ measures a build that refuses requests before they are served. The backend answe
   sweeps    the sweeps replay.py picks, at their original speed: how many requests were served
   visitors  (last build) the other public addresses, and every distinct path asked from inside: what is refused, and on which path
   frozen    (last build) what a visitor sees while the plugin is frozen, and what ends it
+  stuck     (--stuck BINARY) does a plugin that hangs by itself stop itself? Needs a build that is made to hang: the last build with
+            `if req.RequestURI == "/hang-now" { hung = true }; if hung { select {} }` in ServeSniff, never one to install anywhere
 
 The output has paths but no client addresses. Keep the log out of the repository.
 """
@@ -214,10 +216,44 @@ def frozen(binary, a):
             os.kill(p, signal.SIGKILL)
 
 
+def stuck(binary, a):
+    with sweep.bench(binary, a) as (admin, text):
+        def pids():
+            return subprocess.run(["pgrep", "-f", "/%s -configure" % sweep.PLUGIN], capture_output=True, text=True).stdout.split()
+
+        def visit(what, path="/", ip="198.51.100.7"):
+            t = time.time()
+            try:
+                r = "served" if Client(60).ask(ip, path) else "refused"
+            except Exception as e:
+                r = "no answer (%s)" % type(e).__name__
+            print("  %-58s %s after %.1f s" % (what, r, time.time() - t), flush=True)
+
+        print("\nplugin that hangs by itself")
+        visit("a probe before", "/.env", "198.51.100.21")
+        waiting = [threading.Thread(target=visit, args=("the request that hangs it", "/hang-now")),
+                   threading.Thread(target=visit, args=("a visitor just after",))]
+        for w in waiting:
+            w.start()
+            time.sleep(0.5)
+        for w in waiting:
+            w.join()
+        time.sleep(2)
+        print("  the plugin: %s; it %s why" % ("still running" if pids() else "stopped",
+                                             "logged" if "no longer answers Zoraxy" in text() else "did NOT log"))
+        visit("a visitor after it stopped")
+        admin.post("/api/plugins/disable", plugin_id=sweep.PLUGIN)
+        admin.post("/api/plugins/enable", plugin_id=sweep.PLUGIN)
+        time.sleep(3)
+        visit("switched off and on in Zoraxy: a visitor")
+        visit("a probe", "/.env", "198.51.100.22")
+
+
 def main():
     p = sweep.arguments(__doc__)
     p.add_argument("--log", required=True)
     p.add_argument("--no-sweeps", action="store_true", help="only the visitors and the frozen plugin")
+    p.add_argument("--stuck", metavar="BINARY", help="also test this build, which is made to hang (see above)")
     p.add_argument("--show-inside", action="store_true", help="name the private addresses in the output")
     p.add_argument("--count", type=int, default=20)
     p.add_argument("--min-requests", type=int, default=20)
@@ -238,6 +274,8 @@ def main():
         print("%-28s" % ("all %d" % total) + "".join("%-10d" % sum(r) for _, r in results), flush=True)
     visitors(a.binaries[-1][1], found, a)
     frozen(a.binaries[-1][1], a)
+    if a.stuck:
+        stuck(a.stuck, a)
 
 
 if __name__ == "__main__":
