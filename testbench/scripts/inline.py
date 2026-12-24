@@ -12,13 +12,15 @@ measures a build that refuses requests before they are served. The backend answe
 
 The output has paths but no client addresses. Keep the log out of the repository.
 """
-import collections, http.client, http.server, ipaddress, os, re, signal, statistics, subprocess, threading, time
+import collections, http.client, http.server, ipaddress, os, re, signal, statistics, subprocess, threading, time, urllib.parse
 
 import replay, sweep
 
 REQ = re.compile(r"\[client: ([0-9a-fA-F.:]+)\] \[useragent: (.*)\] (GET|HEAD|POST|PUT|OPTIONS) (/\S*) (\d{3})\s*$")
 OTHER = "untagged.example.com"  # a host the plugin is not assigned to
 PER_CLIENT, INSIDE_MAX = 2000, 40000
+# A query is dropped before a path is counted, unless it could look like an attack to the plugin: those are tried whole.
+SUSPECT = re.compile(r"(?i)cmd=|exec=|eval\(|script|select|passwd|/bin/|file(:|%3a)|\.\./|%2e%2e|169\.254|actuator|dump\.sql|tfstate|\.env")
 
 
 class Backend(http.server.BaseHTTPRequestHandler):
@@ -45,6 +47,7 @@ class Client:
         if self.c is None:
             self.c = http.client.HTTPConnection("127.0.0.1", sweep.PROXY, timeout=self.timeout)
         # a refusal in the log says nothing about what the application would have answered
+        path = urllib.parse.quote(path, safe="".join(map(chr, range(33, 127))))  # the log can hold characters a request cannot
         status = 200 if status in (403, 204, 304) or status < 200 else status
         try:
             self.c.request(method, path, headers={"Host": host, "X-Forwarded-For": ip, "CF-Connecting-IP": ip, "X-Bench-Status": str(status),
@@ -93,12 +96,14 @@ def read(path, skip):
             if kind[ip] and ip not in skip and len(public[ip]) < PER_CLIENT:
                 public[ip].append((method, p, agent, int(status)))
             elif kind[ip] is False:
-                inside[ip, p.split("?")[0]] += 1
+                inside[ip, p if SUSPECT.search(p) else p.split("?")[0]] += 1
     return public, inside
 
 
 def short(p):
-    return p.split("?")[0][:70]
+    """For the output: a query can hold anything, so only say that there was one."""
+    path, _, query = p.partition("?")
+    return path[:70] + (" (with a query)" if query else "")
 
 
 def visitors(binary, found, a):
@@ -136,7 +141,7 @@ def visitors(binary, found, a):
         bad = [p for i, p in enumerate(chosen) if not c.ask(str(ipaddress.ip_address(base + i)), p)]
         print("\npaths asked from inside: %d distinct, the %d most used tried, %d refused" % (len(paths), len(chosen), len(bad)))
         by = collections.Counter(frozenset(askers[p]) for p in bad)
-        names = {ip: "device %d" % (i + 1) for i, ip in enumerate(sorted({x for s in by for x in s}))}
+        names = {ip: ip if a.show_inside else "device %d" % (i + 1) for i, ip in enumerate(sorted({x for s in by for x in s}))}
         for s, n in by.most_common(10):
             print("  %4d asked by %s" % (n, ", ".join(sorted(names[x] for x in s))))
         for p in bad[:80]:
@@ -212,6 +217,8 @@ def frozen(binary, a):
 def main():
     p = sweep.arguments(__doc__)
     p.add_argument("--log", required=True)
+    p.add_argument("--no-sweeps", action="store_true", help="only the visitors and the frozen plugin")
+    p.add_argument("--show-inside", action="store_true", help="name the private addresses in the output")
     p.add_argument("--count", type=int, default=20)
     p.add_argument("--min-requests", type=int, default=20)
     p.add_argument("--max-seconds", type=float, default=15)
@@ -221,11 +228,14 @@ def main():
     found = replay.sweeps(a.log, a)
     total = sum(len(l) for _, l in found)
     print("%d sweeps, %d requests; served:" % (len(found), total), flush=True)
-    results = [(b[0], sweeps(b, found, a)) for b in a.binaries]
-    print("%-28s" % "" + "".join("%-10s" % n for n, _ in results))
-    for i, (_, lines) in enumerate(found):
+    found_out = [] if a.no_sweeps else found
+    results = [] if a.no_sweeps else [(b[0], sweeps(b, found, a)) for b in a.binaries]
+    if results:
+        print("%-28s" % "" + "".join("%-10s" % n for n, _ in results))
+    for i, (_, lines) in enumerate(found_out):
         print("%-28s" % ("%d requests in %.1f s" % (len(lines), lines[-1][0])) + "".join("%-10d" % r[i] for _, r in results))
-    print("%-28s" % ("all %d" % total) + "".join("%-10d" % sum(r) for _, r in results), flush=True)
+    if results:
+        print("%-28s" % ("all %d" % total) + "".join("%-10d" % sum(r) for _, r in results), flush=True)
     visitors(a.binaries[-1][1], found, a)
     frozen(a.binaries[-1][1], a)
 
