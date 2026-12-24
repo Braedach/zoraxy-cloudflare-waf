@@ -75,6 +75,8 @@
 #   - Added (report): "Rotating Clusters": addresses of one network (IPv4 /16, IPv6 /48) active together, with the paths they asked
 #     for. Such an actor stays under every per-address table.
 #   - Added (report): the probe-like paths that external addresses asked for. The older top 20 is mostly LAN dashboard polling.
+#   - Changed: the log is streamed for each section instead of being copied to /tmp first. /tmp is often held in memory (tmpfs), and
+#     the copy of a 1 GB log could exhaust a small container that also runs Zoraxy. The numbers are the same.
 #   - Changed (report): the burst table prints up to 100 rows (was 30) and Blocked Clients up to 100 (was 40).
 #   - Fixed (report): the burst section always treated 192.168.x.x as the LAN; it now follows LAN_V4_REGEX like the by-IP list.
 #
@@ -211,6 +213,17 @@ ZORAXY_INSTALLED_TAG="$(head -1 "$ZORAXY_TAG_FILE" 2>/dev/null | grep -oE '^v[0-
 SCRIPT_VERSION="$(sed -n 's/^# Version: *//p' "$0" 2>/dev/null | head -1)"
 [ -n "$SCRIPT_VERSION" ] || SCRIPT_VERSION="unknown"
 
+# The log as every section reads it, streamed each time. It is not copied to a temp file: /tmp is often held in memory (tmpfs), and a
+# copy of a 1 GB log can exhaust a small container that also runs Zoraxy. LOG_BYTES pins the size at the start of the run, so lines
+# that arrive meanwhile do not make the sections disagree.
+# No internal/LAN filtering: only known browser-UI/asset noise and this script's own header-check requests are dropped.
+flog() {
+    head -c "$LOG_BYTES" "$CURRENT_LOG" | grep -vF -e "netstatgraph" -e "summary?fast" -e "snippet" -e "script/" -e "darktheme" -e "useragent: zoraxy-forensic-headercheck/"
+}
+
+# Count equal lines, largest first: the output of "sort | uniq -c | sort -nr", without sorting (and holding) every line.
+tally() { awk '{ n[$0]++ } END { for (k in n) printf "%7d %s\n", n[k], k }' | sort -nr; }
+
 # Function to generate report
 generate_report() {
     echo
@@ -238,22 +251,12 @@ generate_report() {
     echo "$CURRENT_LOG"
     echo
 
-    # Create temp file and ensure it is cleaned up on any exit
-    FILTERED=$(mktemp)
+    # Temp file for the external requests only (see below), cleaned up on any exit
     EXTERNAL=$(mktemp)
-    trap "rm -f '$FILTERED' '$EXTERNAL'" EXIT
+    trap "rm -f '$EXTERNAL'" EXIT
 
-    # No internal/LAN filtering - full logs are kept intact for forensic
-    # completeness (see header notes). Only known browser-UI/asset noise is
-    # dropped, regardless of source.
-    grep -v "netstatgraph" "$CURRENT_LOG" \
-    | grep -v "summary?fast" \
-    | grep -v "snippet" \
-    | grep -v "script/" \
-    | grep -v "darktheme" \
-    | grep -v "useragent: zoraxy-forensic-headercheck/" \
-    > "$FILTERED"
     # The header check (platform status, HEADER_CHECK=1) is this script's own traffic: drop it everywhere, but say how much.
+    LOG_BYTES=$(stat -c %s "$CURRENT_LOG")
     HC_SELF=$(grep -c "useragent: zoraxy-forensic-headercheck/" "$CURRENT_LOG")
     [ "$HC_SELF" -gt 0 ] && echo "This script's own header-check requests, left out of every count below: $HC_SELF" && echo
 
@@ -274,7 +277,7 @@ generate_report() {
     # Requests from non-LAN addresses, one tab-separated row each, for the burst, cluster and probe-path sections:
     # epoch, date and time, router tag, origin (port removed), client, path, status. The LAN regex goes through the environment
     # because awk -v would eat its backslashes.
-    sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})[0-9.]*\] \[router:([a-z-]+)\] \[origin:([^]]*)\] \[client: ([^]]*)\].* (GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) ([^ ]+) ([0-9]{3})$/\1\t\2\t\3\t\4\t\5\t\7\t\8/p' "$FILTERED" \
+    flog | sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})[0-9.]*\] \[router:([a-z-]+)\] \[origin:([^]]*)\] \[client: ([^]]*)\].* (GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) ([^ ]+) ([0-9]{3})$/\1\t\2\t\3\t\4\t\5\t\7\t\8/p' \
         | LAN4="$LAN_V4_REGEX" awk -F'\t' -v OFS='\t' -v lan6="$LAN_IPV6_PREFIX" '
             function epoch(d, t,   a, b, y, m, dd) { split(d, a, "-"); split(t, b, ":"); y = a[1] + 0; m = a[2] + 0; dd = a[3] + 0
                 if (m < 3) { y--; m += 12 }
@@ -289,38 +292,35 @@ generate_report() {
     # internal traffic outnumbers external roughly 30:1 in a typical month,
     # which buries the externally-relevant signal in an unfiltered report.
     # Nothing is dropped here, only grouped for readability.
-    ALL_CLIENTS=$(grep -Eo "client: [^]]+" "$FILTERED" | awk '{print $2}')
+    CLIENT_COUNTS=$(flog | grep -Eo "client: [^]]+" | awk '{print $2}' | tally)
+    # $1 = lan or wan. The regexes are matched against the address, not the count in front of it.
+    by_ip() {
+        printf '%s\n' "$CLIENT_COUNTS" | LAN4="$LAN_V4_REGEX" awk -v want="$1" -v lan6="$LAN_IPV6_PREFIX" '
+            NF { lan = ($2 ~ ENVIRON["LAN4"] || (lan6 != "" && index($2, lan6 ":") == 1)); if (lan == (want == "lan")) print }'
+    }
 
     echo "  -- LAN (${LAN_V4_REGEX}$( [ -n "$LAN_IPV6_PREFIX" ] && echo ", ${LAN_IPV6_PREFIX}::/48" )) --"
-    if [ -n "$LAN_IPV6_PREFIX" ]; then
-        echo "$ALL_CLIENTS" | grep -E "${LAN_V4_REGEX}|^${LAN_IPV6_PREFIX}:" | sort | uniq -c | sort -nr
-    else
-        echo "$ALL_CLIENTS" | grep -E "${LAN_V4_REGEX}" | sort | uniq -c | sort -nr
-        echo "  (no global IPv6 address on this host at run time - IPv6 LAN match skipped)"
-    fi
+    by_ip lan
+    [ -n "$LAN_IPV6_PREFIX" ] || echo "  (no global IPv6 address on this host at run time - IPv6 LAN match skipped)"
     echo
     echo "  -- WAN / External --"
-    if [ -n "$LAN_IPV6_PREFIX" ]; then
-        echo "$ALL_CLIENTS" | grep -vE "${LAN_V4_REGEX}|^${LAN_IPV6_PREFIX}:" | sort | uniq -c | sort -nr
-    else
-        echo "$ALL_CLIENTS" | grep -vE "${LAN_V4_REGEX}" | sort | uniq -c | sort -nr
-    fi
+    by_ip wan
     echo
 
     echo "-----------------------------------------------"
     echo " Suspicious User Agents"
     echo "-----------------------------------------------"
     # The proxy's own uptime checker is counted, not listed (it is the top entry every week and is benign).
-    echo "  (zoraxy-uptime checker requests excluded from this list: $(grep -c 'useragent: zoraxy-uptime' "$FILTERED"))"
+    echo "  (zoraxy-uptime checker requests excluded from this list: $(flog | grep -c 'useragent: zoraxy-uptime'))"
     if [ -n "$IGNORE_UA_REGEX" ]; then
-        echo "  (user agents matching IGNORE_UA_REGEX counted, not listed: $(grep -Eo 'useragent: [^]]+' "$FILTERED" | sed 's/^useragent: //' | grep -cE "$IGNORE_UA_REGEX"))"
+        echo "  (user agents matching IGNORE_UA_REGEX counted, not listed: $(flog | grep -Eo 'useragent: [^]]+' | sed 's/^useragent: //' | grep -cE "$IGNORE_UA_REGEX"))"
     fi
-    grep -v "Mozilla/5.0" "$FILTERED" \
+    flog | grep -v "Mozilla/5.0" \
     | grep -Eo "useragent: [^]]+" \
     | awk -F'useragent: ' '{print $2}' \
     | grep -v '^zoraxy-uptime/' \
     | { if [ -n "$IGNORE_UA_REGEX" ]; then grep -vE "$IGNORE_UA_REGEX"; else cat; fi; } \
-    | sort | uniq -c | sort -nr
+    | tally
     echo
 
     echo "-----------------------------------------------"
@@ -328,9 +328,9 @@ generate_report() {
     echo "-----------------------------------------------"
     # Extracts the trailing status code from Zoraxy log lines.
     # Zoraxy format ends with: GET /path STATUS or POST /path STATUS
-    grep -Eo "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ [0-9]{3}" "$FILTERED" \
+    flog | grep -Eo "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ [0-9]{3}" \
     | awk '{print $NF}' \
-    | sort | uniq -c | sort -nr
+    | tally
     echo
 
     echo "-----------------------------------------------"
@@ -338,10 +338,10 @@ generate_report() {
     echo "-----------------------------------------------"
     # Groups error responses by proxied service (origin) — critical for
     # distinguishing attacks from service misconfigurations.
-    grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ [45][0-9]{2}$" "$FILTERED" \
+    flog | grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ [45][0-9]{2}$" \
     | grep -oP '\[origin:[^\]]+\]' \
     | sed -E 's/:[0-9]+\]$/]/' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -20
     echo
 
@@ -350,10 +350,10 @@ generate_report() {
     echo "-----------------------------------------------"
     # High 401 counts from a single origin indicate either a credential attack
     # or a misconfigured service (e.g. lost API token polling in a loop).
-    grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ 401$" "$FILTERED" \
+    flog | grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ 401$" \
     | grep -oP '\[origin:[^\]]+\]' \
     | sed -E 's/:[0-9]+\]$/]/' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -10
     echo
 
@@ -362,9 +362,9 @@ generate_report() {
     echo "-----------------------------------------------"
     # Answers "which client?" for an authentication-failure spike (an open tab with an expired session, a mis-tokened agent,
     # or a real credential attack) without a manual grep.
-    grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ 401$" "$FILTERED" \
+    flog | grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ 401$" \
     | grep -oP '\[client: \K[^\]]+' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -10
     echo
 
@@ -375,10 +375,10 @@ generate_report() {
     # errors — distinguishes a single failing target from systemic issues.
     # Anchored on the trailing status code (same as the 401 section above). An unanchored match counted any line
     # containing "502"/"521" in a timestamp, container ID or path.
-    grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ (502|521)$" "$FILTERED" \
+    flog | grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ (502|521)$" \
     | grep -oP '\[origin:[^\]]+\]' \
     | sed -E 's/:[0-9]+\]$/]/' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -10
     echo
 
@@ -386,10 +386,10 @@ generate_report() {
     echo " Top 500 Origins (Application Errors)"
     echo "-----------------------------------------------"
     # The application behind the proxy failed (as opposed to being unreachable, which is 502/521 above).
-    grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ 500$" "$FILTERED" \
+    flog | grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) [^ ]+ 500$" \
     | grep -oP '\[origin:[^\]]+\]' \
     | sed -E 's/:[0-9]+\]$/]/' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -10
     echo
 
@@ -400,7 +400,7 @@ generate_report() {
     # "proxied" = router:host-http (reached the application); "blocked" = any other router tag (whitelist, blacklist, exploit).
     # First/last are minute-resolution local times, so a one-day burst is distinguishable from a recurring sweep.
     printf '  %-6s %9s %9s %9s  %-16s  %-16s\n' "port" "requests" "proxied" "blocked" "first seen" "last seen"
-    grep -E '\[origin:[^]]*:[0-9]+\]' "$FILTERED" \
+    flog | grep -E '\[origin:[^]]*:[0-9]+\]' \
     | sed -E 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2})[^]]*\] \[router:([a-z-]+)\] \[origin:[^]:]*:([0-9]+)\].*$/\3 \1 \2/' \
     | grep -E '^[0-9]+ [0-9]{4}-' \
     | sort -k1,1n -k2,3 \
@@ -418,9 +418,9 @@ generate_report() {
     # origin-grouped section above despite being a genuinely useful signal -
     # a single client hammering the rate limit is worth knowing about.
     # Grouped by client instead, matching Top Exploit Origins below.
-    grep "\[router:ratelimit\]" "$FILTERED" \
+    flog | grep "\[router:ratelimit\]" \
     | grep -oP '\[client: \K[^\]]+' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -10
     echo
 
@@ -431,7 +431,7 @@ generate_report() {
     #   exploit-blocked = Zoraxy's built-in exploit detection; whitelist = IP/country allowlist; blacklist = Zoraxy's access-rule
     #   blacklist (which the Cloudflare WAF plugin fills). A scanner burst produces many blacklist hits in the seconds after a ban.
     printf '  %-12s %14s %10s %10s\n' "date" "exploit-blocked" "whitelist" "blacklist"
-    sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) [0-9:.]+\] \[router:(exploit-blocked|whitelist|blacklist)\].*$/\1 \2/p' "$FILTERED" \
+    flog | sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) [0-9:.]+\] \[router:(exploit-blocked|whitelist|blacklist)\].*$/\1 \2/p' \
     | sort \
     | awk '{ d[$1]=1; c[$1" "$2]++; t[$2]++ }
            END { n=0; for (k in d) keys[++n]=k
@@ -445,7 +445,7 @@ generate_report() {
     echo "-----------------------------------------------"
     # One row per client Zoraxy refused (exploit-blocked, whitelist or blacklist), busiest first, top BLOCKED_ROWS. "Span" is last minus first
     # time in seconds, so a one-minute scanner burst is distinguishable from a client that keeps coming back. Counts, not samples.
-    BLK=$(sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})[0-9.]*\] \[router:(exploit-blocked|whitelist|blacklist)\] \[origin:([^]]*)\] \[client: ([^]]*)\].*$/\1|\2|\3|\4|\5/p' "$FILTERED" \
+    BLK=$(flog | sed -nE 's/^.*\[([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2})[0-9.]*\] \[router:(exploit-blocked|whitelist|blacklist)\] \[origin:([^]]*)\] \[client: ([^]]*)\].*$/\1|\2|\3|\4|\5/p' \
         | awk -F'|' '
             function epoch(d, t,   a, b, y, m, dd) { split(d, a, "-"); split(t, b, ":"); y = a[1] + 0; m = a[2] + 0; dd = a[3] + 0
                 if (m < 3) { y--; m += 12 }
@@ -561,19 +561,14 @@ generate_report() {
     # Plugin output ([plugin-manager] lines, e.g. the WAF plugin's startup message mentioning "exploit pattern") is not a
     # request and is excluded; the match below applies to request lines only.
     # Capped: the total, then the first and last 30 matching lines (the Blocked Clients table above has the per-client picture).
-    EXPL=$(grep -vF "[plugin-manager]" "$FILTERED" \
-        | grep -iE "(exploit|\.\./|%2e%2e|cmd=|exec=|eval\(|<script|union.*select|/etc/passwd|/bin/sh|wget |curl |169\.254\.169\.254|file%3a%2f%2f|file://|\.azure/credentials|\.azure/accessTokens|/actuator/env|/actuator/|\.env\.backup|\.env\.prod|dump\.sql|terraform\.tfstate)")
-    EXPL_N=$(printf '%s\n' "$EXPL" | grep -c .)
-    if [ "$EXPL_N" -eq 0 ]; then
-        echo "None detected"
-    elif [ "$EXPL_N" -le 60 ]; then
-        printf '%s\n' "$EXPL"
-    else
-        echo "  $EXPL_N matching lines; showing the first 30 and the last 30 (the rest are in the Zoraxy log)"
-        printf '%s\n' "$EXPL" 2>/dev/null | head -30
-        echo "  ... $((EXPL_N - 60)) lines omitted ..."
-        printf '%s\n' "$EXPL" | tail -30
-    fi
+    flog | grep -vF "[plugin-manager]" \
+        | grep -iE "(exploit|\.\./|%2e%2e|cmd=|exec=|eval\(|<script|union.*select|/etc/passwd|/bin/sh|wget |curl |169\.254\.169\.254|file%3a%2f%2f|file://|\.azure/credentials|\.azure/accessTokens|/actuator/env|/actuator/|\.env\.backup|\.env\.prod|dump\.sql|terraform\.tfstate)" \
+        | awk '{ n++; if (n <= 30) first[n] = $0; else last[n % 30] = $0 }
+            END { if (!n) { print "None detected"; exit }
+                  if (n > 60) printf "  %d matching lines; showing the first 30 and the last 30 (the rest are in the Zoraxy log)\n", n
+                  for (i = 1; i <= 30 && i <= n; i++) print first[i]
+                  if (n > 60) printf "  ... %d lines omitted ...\n", n - 60
+                  for (i = (n > 60 ? n - 29 : 31); i <= n; i++) print last[i % 30] }'
     echo
 
     echo "-----------------------------------------------"
@@ -581,9 +576,9 @@ generate_report() {
     echo "-----------------------------------------------"
     # Shows which external IPs are responsible for the most exploit attempts —
     # useful for WAF block prioritisation.
-    grep -iE "(exploit-blocked)" "$FILTERED" \
+    flog | grep -iE "(exploit-blocked)" \
     | grep -oP '\[client: \K[^\]]+' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -10
     echo
 
@@ -592,10 +587,10 @@ generate_report() {
     echo "-----------------------------------------------"
     # Zoraxy's IP/geo allowlist rejections, counted per origin. Earlier versions listed every event, which grew to hundreds of lines
     # once outside scanners arrived; the per-client detail is in "Blocked Clients" above and the raw lines are in the Zoraxy log.
-    grep "\[router:whitelist\]" "$FILTERED" \
+    flog | grep "\[router:whitelist\]" \
     | grep -oP '\[origin:[^\]]+\]' \
     | sed -E 's/:[0-9]+\]$/]/' \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -15 \
     | grep . || echo "None detected"
     echo
@@ -605,11 +600,11 @@ generate_report() {
     echo "-----------------------------------------------"
     # Extracts the request URI (path + query) from GET/POST lines.
     # Fixed from v2.5.x which incorrectly extracted the status code via $NF.
-    grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)" "$FILTERED" \
+    flog | grep -E "(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)" \
     | grep -v 'useragent: zoraxy-uptime' \
     | grep -oP '(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) \K[^ ]+(?= [0-9]{3})' \
     | grep -v "^/$" \
-    | sort | uniq -c | sort -nr \
+    | tally \
     | head -20
     echo
 
@@ -879,7 +874,7 @@ generate_platform_status() {
     echo "-----------------------------------------------"
     # A short day or an empty hour means Zoraxy or its host was down, or the checker stalled.
     # Today is skipped in the per-day check (it is still in progress); partial first and last hours are skipped in the hour check.
-    awk -v today="$(date +%F)" -v perday="$UPTIME_PER_DAY" '
+    flog | awk -v today="$(date +%F)" -v perday="$UPTIME_PER_DAY" '
         function dfc(y, m, d,   a, yy, mm) { a = int((14 - m) / 12); yy = y + 4800 - a; mm = m + 12 * a - 3; return d + int((153 * mm + 2) / 5) + 365 * yy + int(yy / 4) - int(yy / 100) + int(yy / 400) - 32045 }
         { if (match($0, /\[20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]/)) { dh = substr($0, RSTART + 1, 13); d = substr(dh, 1, 10); h = substr(dh, 12, 2) + 0
             all[d " " h] = 1; if (index($0, "useragent: zoraxy-uptime")) { cd[d]++; ch[d " " h]++ } } }
@@ -898,7 +893,7 @@ generate_platform_status() {
                       prev = o; gaps++ } }
               for (r = 1; r <= nr; r++) { if (rl[r] == 1) printf "  hour %s has %d checks\n", rs[r], rt[r]
                   else printf "  %s to %s (%d hours): %d checks (%d an hour expected)\n", rs[r], re[r], rl[r], rt[r], perday / 24 }
-              if (gaps == 0) print "  no hour with fewer than " perday / 24 - 4 " checks" }' "$FILTERED" 2>/dev/null | head -40
+              if (gaps == 0) print "  no hour with fewer than " perday / 24 - 4 " checks" }' 2>/dev/null | head -40
     echo
     echo "-----------------------------------------------"
     echo " Monitored-target outages in ${FORENSIC_MONTH} (offline ${OFFLINE_MIN_MINUTES} minutes or more)"
