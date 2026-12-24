@@ -13,13 +13,23 @@ Scenarios (130 requests in 4 s per scanner, a new address each, sent through Zor
   cf refuses   the token is refused; once Cloudflare works again, is the address sent there after all?
   cf hangs     Cloudflare does not answer
 """
-import argparse, http.client, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import argparse, contextlib, http.client, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 PLUGIN = "com.braedach.zoraxy.cloudflarewaf"
 ADMIN, PROXY, BACKEND, CF = 18000, 18080, 18081, 9100
 ACCOUNT, ZONE, LIST = "aaaaaaaaaaaaaaaa1111", "zoneprimary000000001", "zoraxy_cf_waf_blocklist"
 HOST = "bench.example.com"
 N, SPAN = 130, 4.0
+
+SETUP = [
+    ("/api/cert/tls", {"set": "false"}),
+    ("/api/proxy/setIncoming", {"incoming": PROXY}),
+    ("/api/proxy/listenPort80", {"enable": "false"}),
+    ("/api/trustedproxy/add", {"ip": "127.0.0.1", "desc": "bench"}),  # these two make Zoraxy believe the
+    ("/api/whitelist/trustProxy", {"id": "default", "enable": "true"}),  # forwarding header
+    ("/api/blacklist/enable", {"id": "default", "enable": "true"}),
+    ("/api/proxy/add", {"type": "host", "rootname": HOST, "ep": "127.0.0.1:%d" % BACKEND, "tls": "false", "access": "default"}),
+]
 
 
 class Backend(http.server.BaseHTTPRequestHandler):
@@ -88,7 +98,12 @@ def sweep(ip, out):
     out[ip] = (served, refused)
 
 
-def run(name, binary, a):
+@contextlib.contextmanager
+def bench(binary, a, log_dir=None):
+    """A private Zoraxy with the plugin, the simulated Cloudflare and one proxied host. Gives the Admin and a reader of the output."""
+    if not getattr(a, "backend", None):
+        a.backend = http.server.ThreadingHTTPServer(("127.0.0.1", BACKEND), Backend)
+        threading.Thread(target=a.backend.serve_forever, daemon=True).start()
     d = tempfile.mkdtemp(prefix="waf-sweep-")
     procs = []
     try:
@@ -99,7 +114,7 @@ def run(name, binary, a):
         with open(os.path.join(pd, "cloudflarewaf.json"), "w") as f:
             json.dump({"enabled": True, "dry_run": False, "cloudflare_api_token": "TOKEN-AAAA", "cloudflare_account_id": ACCOUNT,
                        "cloudflare_zone_id": ZONE, "ip_list_name": LIST, "rule_description": "bench", "block_action": "block",
-                       "max_ip_list_items": 10000, "zoraxy_log_dir": os.path.join(d, "log"), "ratelimit_window_seconds": 60,
+                       "max_ip_list_items": 10000, "zoraxy_log_dir": log_dir or os.path.join(d, "log"), "ratelimit_window_seconds": 60,
                        "ratelimit_threshold": 30, "react_to_blacklist_event": True, "block_ttl_hours": 24, "block_expiry_days": 14,
                        "zoraxy_ban_enabled": True, "zoraxy_access_rules": ["default"]}, f)
         with open(os.path.join(d, "accounts.json"), "w") as f:
@@ -111,7 +126,7 @@ def run(name, binary, a):
         wait_for("the simulated Cloudflare", cf)
         wait_for("Zoraxy", lambda: urllib.request.urlopen("http://127.0.0.1:%d/" % ADMIN, timeout=2))
         admin = Admin()
-        for path, form in a.setup:
+        for path, form in SETUP:
             admin.post(path, **form)
 
         def through():
@@ -121,7 +136,33 @@ def run(name, binary, a):
         wait_for("the proxy", through)
         text = lambda: open(log.name).read()
         wait_for("the plugin", lambda: "logtail: following" in text())
+        # One ban first: it makes the plugin create its Cloudflare list and rule, extra calls that a running installation has behind it.
+        now = time.localtime()
+        with open(os.path.join(log_dir or os.path.join(d, "log"), "zr_%d-%d.log" % (now.tm_year, now.tm_mon)), "a") as f:
+            f.write("[%s] [router:host-http] [origin:%s] [client: 203.0.113.250] [useragent: warm-up] GET /.env 404\n"
+                    % (time.strftime("%Y-%m-%d %H:%M:%S.000000"), HOST))
+        wait_for("the warm-up ban", lambda: at_cloudflare("203.0.113.250"))
+        yield admin, text
+        if a.verbose:
+            print("\n".join(l for l in text().splitlines() if "WAF plugin:" in l))
+        if "panic" in text():
+            print("PANIC in the log:", text()[-3000:])
+    finally:
+        for p in reversed(procs):
+            p.terminate()
+        for p in procs:
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        if a.keep:
+            print("kept", d)
+        else:
+            shutil.rmtree(d, ignore_errors=True)
 
+
+def run(name, binary, a):
+    with bench(binary, a):
         def go(label, *ips):
             out = {}
             ts = [threading.Thread(target=sweep, args=(ip, out)) for ip in ips]
@@ -145,47 +186,29 @@ def run(name, binary, a):
         print("%-6s %-12s address %s Cloudflare after it recovered" % (name, "", "reached" if at_cloudflare("203.0.113.31") else "NEVER reached"), flush=True)
         cf({"delayms": 60000})
         go("cf hangs", "203.0.113.41")
-        if a.verbose:
-            print("\n".join(l for l in text().splitlines() if "WAF plugin:" in l))
-        if "panic" in text():
-            print(name, "PANIC in the log:", text()[-3000:])
-    finally:
-        for p in reversed(procs):
-            p.terminate()
-        for p in procs:
-            try:
-                p.wait(10)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        if a.keep:
-            print("kept", d)
-        else:
-            shutil.rmtree(d, ignore_errors=True)
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def arguments(doc):
+    p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--zoraxy", required=True)
     p.add_argument("--fakecf", required=True)
     p.add_argument("--cf-ms", type=int, default=750, help="simulated time per Cloudflare call (default 750)")
     p.add_argument("--verbose", action="store_true", help="also print the plugin's own log lines")
     p.add_argument("--keep", action="store_true", help="keep the temporary directory (configuration and logs)")
     p.add_argument("binaries", nargs="+", metavar="name=path")
+    return p
+
+
+def parse(p):
     a = p.parse_args()
     a.zoraxy, a.fakecf = os.path.abspath(a.zoraxy), os.path.abspath(a.fakecf)
-    a.setup = [
-        ("/api/cert/tls", {"set": "false"}),
-        ("/api/proxy/setIncoming", {"incoming": PROXY}),
-        ("/api/proxy/listenPort80", {"enable": "false"}),
-        ("/api/trustedproxy/add", {"ip": "127.0.0.1", "desc": "bench"}),  # these two make Zoraxy believe the
-        ("/api/whitelist/trustProxy", {"id": "default", "enable": "true"}),  # forwarding header
-        ("/api/blacklist/enable", {"id": "default", "enable": "true"}),
-        ("/api/proxy/add", {"type": "host", "rootname": HOST, "ep": "127.0.0.1:%d" % BACKEND, "tls": "false", "access": "default"}),
-    ]
-    b = http.server.ThreadingHTTPServer(("127.0.0.1", BACKEND), Backend)
-    threading.Thread(target=b.serve_forever, daemon=True).start()
-    for spec in a.binaries:
-        name, path = spec.split("=", 1)
+    a.binaries = [b.split("=", 1) for b in a.binaries]
+    return a
+
+
+def main():
+    a = parse(arguments(__doc__))
+    for name, path in a.binaries:
         run(name, path, a)
 
 

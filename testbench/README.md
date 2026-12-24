@@ -26,6 +26,7 @@ Development tooling, never shipped. It lets a release be proven end to end on a 
 | `rb_rollback.sh` | The documented rollback to the previous release, keeping the new settings file and restoring the old one. |
 | `save_roundtrip.py`, `live_reload.py` | Run **on the bench host**: drive the settings page's Save API as the page does (with the Zoraxy CSRF token): the multi-account settings survive a Save, invalid entries are refused, a saved switch takes effect on the next log line. |
 | `sweep.py` | How many requests of a sweep are served before the ban lands: normally, with two scanners at once, with Cloudflare refusing (and whether the block arrives later) and with Cloudflare hanging. Self-contained: it starts its own private Zoraxy on loopback ports in a temporary directory, so it needs no `zoraxy-test` service or root. Give it one or more bench builds to compare. |
+| `replay.py` | The same question for real sweeps: takes them out of an access log you give it, replays them at their real speed and reports how many requests came before each ban. Keep real logs out of the repository. |
 | `inject_lines.py` | Appends real-format log lines and reports which were detected, with which label, and how long detection took. |
 
 Replaying real logs through the detector is done with a throwaway Go test that reads a log file and counts candidates per family; keep any real logs out of the repository.
