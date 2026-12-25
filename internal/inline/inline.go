@@ -45,6 +45,8 @@ type Guard struct {
 	Active func() bool
 	// Match judges a request URI and gives the ban reason.
 	Match func(uri string) (reason string, probe bool)
+	// MatchHeaders does the same for the request's headers. Its reason must not hold any of their content.
+	MatchHeaders func(headers map[string][]string) (reason string, probe bool)
 	// Eligible turns a client address into its normal form and reports whether it may be refused at all. Private addresses and
 	// Cloudflare's own must not be: behind a tunnel that Zoraxy does not trust, every visitor has the tunnel's address.
 	Eligible func(ip string) (normal string, ok bool)
@@ -60,8 +62,8 @@ type Guard struct {
 }
 
 // New returns a Guard and starts the goroutine that hands detections to submit (which bans, and may take its time).
-func New(active func() bool, match func(string) (string, bool), eligible func(string) (string, bool), submit func(Detection)) *Guard {
-	g := &Guard{Active: active, Match: match, Eligible: eligible, queue: make(chan Detection, queueSize), held: map[string]time.Time{}, now: time.Now}
+func New(active func() bool, match func(string) (string, bool), matchHeaders func(map[string][]string) (string, bool), eligible func(string) (string, bool), submit func(Detection)) *Guard {
+	g := &Guard{Active: active, Match: match, MatchHeaders: matchHeaders, Eligible: eligible, queue: make(chan Detection, queueSize), held: map[string]time.Time{}, now: time.Now}
 	go func() {
 		for d := range g.queue {
 			submit(d)
@@ -71,7 +73,7 @@ func New(active func() bool, match func(string) (string, bool), eligible func(st
 }
 
 // judge decides about one request. The reason is a short token for Zoraxy's access log.
-func (g *Guard) judge(clientIP, uri string) (reason string, deny bool) {
+func (g *Guard) judge(clientIP, uri string, headers map[string][]string) (reason string, deny bool) {
 	if !g.Active() {
 		return "", false
 	}
@@ -79,7 +81,11 @@ func (g *Guard) judge(clientIP, uri string) (reason string, deny bool) {
 	if !ok {
 		return "", false
 	}
-	if why, probe := g.Match(uri); probe {
+	why, probe := g.Match(uri)
+	if !probe {
+		why, probe = g.MatchHeaders(headers)
+	}
+	if probe {
 		g.hold(ip)
 		select {
 		case g.queue <- Detection{IP: ip, Reason: why}:
@@ -130,17 +136,18 @@ func (g *Guard) ServeSniff(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Zoraxy-RequestID") != "" { // not our own watchdog
 		g.asked.Add(1)
 	}
-	// Only the two fields needed are decoded. The payload also carries the visitor's headers, cookies included: never log it.
+	// The payload carries the visitor's headers, cookies included: never log or keep it.
 	var req struct {
-		ClientIP   string `json:"client_ip"`
-		RequestURI string `json:"request_uri"`
+		ClientIP   string              `json:"client_ip"`
+		RequestURI string              `json:"request_uri"`
+		Header     map[string][]string `json:"header"`
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPayload))
 	if err == nil {
 		err = json.Unmarshal(body, &req)
 	}
 	if err == nil && strings.HasPrefix(req.RequestURI, "/") {
-		if reason, deny := g.judge(req.ClientIP, req.RequestURI); deny {
+		if reason, deny := g.judge(req.ClientIP, req.RequestURI, req.Header); deny {
 			g.refused.Add(1)
 			w.Header().Set("X-Zoraxy-Deny-Status", "403")
 			w.Header().Set("X-Zoraxy-Deny-Reason", reason)

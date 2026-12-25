@@ -28,14 +28,13 @@ var (
 	clientRe = regexp.MustCompile(`\[client: ([^\]]+)\]`)
 	statusRe = regexp.MustCompile(`\b(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) (\S+) (\d{3})\b`)
 
-	// Same probe/exploit pattern set as the forensic report script's "Exploit / Probe
-	// Attempts" section - kept in sync deliberately so a human reading both tools sees
-	// the same definition of "suspicious".
 	// reqRe anchors on the END of the line ("METHOD /path STATUS"), so text inside the origin or user-agent
 	// fields can never be mistaken for the request.
 	reqRe = regexp.MustCompile(`\b(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) (\S+) (\d{3})\s*$`)
 
-	exploitRe = regexp.MustCompile(`(?i)(\.\./|%2e%2e|cmd=|exec=|eval\(|<script|union.*select|/etc/passwd|/bin/sh|169\.254\.169\.254|file%3a%2f%2f|file://|\.azure/credentials|\.azure/accessTokens|/actuator/env|/actuator/|\.env\.backup|\.env\.prod|dump\.sql|terraform\.tfstate)`)
+	// exploitRe is matched against the raw log line; injectionPatterns (injection.go) covers the decoded request. The forensic report
+	// script's "Exploit / Probe Attempts" section keeps a wider list: it only displays lines, while a match here bans.
+	exploitRe = regexp.MustCompile(`(?i)(\.\./|%2e%2e|cmd=|exec=|eval\(|<script|/etc/passwd|/bin/sh|169\.254\.169\.254|\.azure/credentials|\.azure/accessTokens|/actuator/env|/actuator/|\.env\.backup|\.env\.prod|dump\.sql|terraform\.tfstate)`)
 )
 
 // probePatterns flag requests for files that only a scanner asks for, judged on the request PATH alone and
@@ -401,6 +400,9 @@ func (t *Tailer) MatchURI(uri string) (string, bool) {
 	if exploitRe.MatchString(uri) {
 		return "exploit-pattern-match in request line", true
 	}
+	if label, ok := matchInjection(uri); ok {
+		return "exploit-pattern-match in request line (" + label + ")", true
+	}
 	return t.probeReason(uri)
 }
 
@@ -419,7 +421,7 @@ func (t *Tailer) handleLine(line string) {
 	}
 
 	if req := reqRe.FindStringSubmatch(line); req != nil {
-		if reason, ok := t.probeReason(req[2]); ok {
+		if reason, ok := t.MatchURI(req[2]); ok {
 			t.candidates.Add(1)
 			t.onEvent(Candidate{IP: ip, Reason: reason})
 			return

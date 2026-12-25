@@ -2,6 +2,17 @@
 
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
+## 0.6.1 — 2026-12-25
+**Better recognition of SSRF and injection probes, and one false match fixed.** *Why:* since v0.6.0 a match refuses the visitor at once, so a loose pattern costs more than it did. A review of the exploit patterns with sample requests found one that was too loose and several well-known probes that were missed.
+- **Fixed, a visitor could be banned for ordinary words:** the pattern `union.*select` matched `/student-union/selection`, a search for "trade union may select", and even a host name containing "union" with a path containing "select". It now needs the two words together, as SQL has them, and something to select.
+- **Also fixed:** `file://` no longer matches inside a longer word such as `profile://`.
+- **New probes recognised:** `metadata.google.internal` as a request target, `gopher://` and `dict://`, `${jndi:` and its common disguise, `/proc/self/environ` (also `cmdline` and `fd`), `/etc/shadow`, two or more encoded steps up (`..%2F..%2F`), and Interactsh and Burp Collaborator callback addresses.
+- These patterns look at the decoded request (decoded twice), so other encodings of the same probe match too, and only at the request, not the host name or user agent. The ban reason names the pattern, for example `exploit-pattern-match in request line (jndi)`.
+- **Headers are checked too**, on hosts the plugin is assigned to: `${jndi:`, callback addresses and `metadata.google.internal` in any request header (`Referer`, `User-Agent`, `X-Forwarded-Host`, ...). Cookies and authorization headers are skipped, and header content is never logged; the ban reason is `exploit-pattern-match in request header (...)`.
+- **Left out on purpose:** private addresses, `localhost`, `;`, `|`, `$(`, `{{` and a single encoded `..%2F`. Ordinary requests contain them. A request's body stays out of reach: Zoraxy does not show it to plugins.
+
+No settings change and nothing to migrate: replace the binary and restart Zoraxy once. Rollback is putting the old binary back.
+
 ## 0.6.0 — 2026-12-25
 **Scanners can be refused before they are served.** *Why:* a ban made from the access log always comes after the request it is made for, and a short sweep is nearly over by then. In one month of a real log the recognised path also came late in a sweep, typically fifth, probably because a Cloudflare rule had already removed the best-known ones before they reached Zoraxy.
 - Assign the plugin to a tag in Zoraxy (*Plugins*, *Plugin Map*) and Zoraxy asks it about each request on those hosts. A recognised path is answered `403` without reaching the application, everything after it from that address is refused, and the ban follows within milliseconds. Not assigned, nothing changes. The plugin's page shows whether it is in use. New action source: `inline`.

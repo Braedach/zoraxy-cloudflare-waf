@@ -16,6 +16,7 @@ func newGuard(t *testing.T, submit func(Detection)) *Guard {
 	return New(
 		func() bool { return true },
 		func(uri string) (string, bool) { return "probe: " + uri, strings.HasPrefix(uri, "/.env") },
+		func(h map[string][]string) (string, bool) { return "header probe", len(h["X-Bad"]) > 0 },
 		func(ip string) (string, bool) { return ip, !strings.HasPrefix(ip, "127.") && ip != "" },
 		submit)
 }
@@ -45,6 +46,20 @@ func TestTheFirstProbeIsRefusedAndSoIsWhatFollows(t *testing.T) {
 	}
 	if c := ask(g, visitor, "/harmless").Code; c != statusSkip {
 		t.Errorf("another visitor was answered %d", c)
+	}
+}
+
+func TestAProbeInAHeaderIsRefused(t *testing.T) {
+	got := make(chan Detection, 10)
+	g := newGuard(t, func(d Detection) { got <- d })
+	w := httptest.NewRecorder()
+	body := fmt.Sprintf(`{"client_ip":%q,"request_uri":"/","header":{"X-Bad":["x"]}}`, scanner)
+	g.ServeSniff(w, httptest.NewRequest(http.MethodPost, "/sniff/", strings.NewReader(body)))
+	if w.Code != statusDeny {
+		t.Fatalf("answered %d", w.Code)
+	}
+	if d := <-got; d.IP != scanner || d.Reason != "header probe" {
+		t.Fatalf("submitted %+v", d)
 	}
 }
 

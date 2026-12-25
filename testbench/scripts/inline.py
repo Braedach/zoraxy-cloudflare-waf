@@ -22,7 +22,7 @@ REQ = re.compile(r"\[client: ([0-9a-fA-F.:]+)\] \[useragent: (.*)\] (GET|HEAD|PO
 OTHER = "untagged.example.com"  # a host the plugin is not assigned to
 PER_CLIENT, INSIDE_MAX = 2000, 40000
 # A query is dropped before a path is counted, unless it could look like an attack to the plugin: those are tried whole.
-SUSPECT = re.compile(r"(?i)cmd=|exec=|eval\(|script|select|passwd|/bin/|file(:|%3a)|\.\./|%2e%2e|169\.254|actuator|dump\.sql|tfstate|\.env")
+SUSPECT = re.compile(r"(?i)cmd=|exec=|eval\(|script|select|passwd|/bin/|file(:|%3a)|\.\./|%2e%2e|169\.254|actuator|dump\.sql|tfstate|\.env|jndi|\$\{|%24%7b|oast|interact|burp|metadata|gopher|dict(:|%3a)|/etc|/proc|%2fetc|%2fproc|\.\.%|union")
 
 
 class Backend(http.server.BaseHTTPRequestHandler):
