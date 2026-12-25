@@ -18,4 +18,4 @@ Only the latest **stable** release receives fixes; a release candidate (a pre-re
 ## What the plugin does and does not do
 
 See "Security and privacy" in the [README](README.md#security-and-privacy): what it connects to, what it stores, what it changes in Cloudflare, and the
-scopes the API token needs (only two). Verify a download against `SHA256SUMS` (README, "Setup" and "Verifying a release").
+scopes the API token needs (only two). Verify a download against `SHA256SUMS` (see [Setup](README.md#setup)).
