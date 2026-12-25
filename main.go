@@ -59,7 +59,7 @@ func main() {
 		Type:          plugin.PluginType_Router, // only a router plugin can be assigned to a tag, which is what switches inline refusal on
 		VersionMajor:  0,
 		VersionMinor:  6,
-		VersionPatch:  0,
+		VersionPatch:  1,
 
 		UIPath: UI_PATH,
 

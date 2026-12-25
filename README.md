@@ -10,7 +10,8 @@ blocks expire automatically.
 
 - **What it is:** a Zoraxy plugin that turns scanner behaviour in Zoraxy's own access log into automatic bans at Cloudflare's edge, with an optional second layer in Zoraxy's blacklist. Bans expire; it ships in dry-run.
 - **Who it is for:** anyone publishing services through Zoraxy and Cloudflare (the Free plan is enough) who wants scanners stopped in seconds without hand-copying addresses.
-- **Status:** v0.6.0 (25 December 2026), running in production since 21 September 2026 (v0.5.0 on the author's proxy since 24 December 2026), 136 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
+- **Status:** v0.6.1 (25 December 2026), in production since 21 September 2026 (v0.6.0 on the author's proxy since 25 December 2026), 139 tests, reproducible release builds. In October to the 25th it banned 107 distinct addresses.
+- **New in v0.6.1:** more SSRF and injection probes are recognised, in any encoding, and ordinary words such as `/student-union/selection` no longer match the SQL pattern. No settings change.
 - **New in v0.6.0:** scanners can be refused *before* they are served. Assign the plugin to a Zoraxy tag and a recognised path gets 403 without reaching your application, as does everything after it from that address. On a test bench, 34 of the 1,510 requests of 20 real sweeps were served, against 287 with v0.5.0. Needs Zoraxy 3.3.6 and one step in Zoraxy: [Refusing scanners before they are served](#refusing-scanners-before-they-are-served).
 - **New in v0.5.0:** the ban in Zoraxy is made at once instead of after the Cloudflare calls, and a block Cloudflare did not take is retried until it does. Replaying 20 real sweeps (1,510 requests) on a test bench with a simulated Cloudflare, 286 requests came before the ban instead of 1,110. No settings change.
 - **New in v0.4.0** (details, mitigation and rollback: [docs/UPGRADING-0.4.0.md](docs/UPGRADING-0.4.0.md)):
@@ -90,7 +91,7 @@ funnel (`internal/blocker`):
    `zr_YYYY-M.log`, reading the `[client: ip]`, request-path and status-code fields Zoraxy
    writes on every line. A
    client becomes a block candidate by any of three routes:
-   - an **exploit pattern** in the request line (path traversal, `/etc/passwd`, `/actuator/`, …);
+   - an **exploit pattern** in the request line (path traversal, `/etc/passwd`, `/actuator/`, SQL `UNION SELECT`, `${jndi:`, and SSRF targets such as `169.254.169.254`, `metadata.google.internal` or `gopher://`, …). A request's body is not checked: Zoraxy does not show it to plugins;
    - a **sensitive-path probe** — asking for something only a scanner asks for, *whatever the response
      status*: VCS metadata (`/.git/…`, `/.svn/…`, `/.hg/…`), `/.env`, tool/cloud credential directories
      (`/.aws/`, `/.docker/`, `/.kube/`, `/.ssh/`, `/.azure/`, `/.gcloud/`, `/.config/`, `/.anthropic/`,
@@ -542,7 +543,7 @@ host names returned the same status as before, the 69 existing bans were kept an
   read treated as "no rules"; and a non-existent `PATCH …/items` call — items are added with `POST …/items`). The first live
   attempt then hit the account's **list quota** (Cloudflare error 10019) and stopped safely without writing anything else; that
   error is now explained in plain words, and Test Connection shows the account's lists up front.
-- *Tests:* **136 tests in 7 packages, all passing, race detector clean, `gofmt` and `go vet` clean** (v0.6.0, 25 December 2026; v0.5.0 had 129; v0.4.0 had 116; v0.3.5, v0.3.4 and v0.3.3 had 71; v0.3.2 had 63). The Cloudflare and
+- *Tests:* **139 tests in 7 packages, all passing, race detector clean, `gofmt` and `go vet` clean** (v0.6.1, 25 December 2026; v0.6.0 had 136; v0.5.0 had 129; v0.4.0 had 116; v0.3.5, v0.3.4 and v0.3.3 had 71; v0.3.2 had 63). The Cloudflare and
   Zoraxy clients are tested against fake servers that record every request — including that a failed read never leads to a write, that other rules are
   never resent, and that expiry only removes entries this plugin created. No network is needed. What each test proves is in [docs/TESTING.md](docs/TESTING.md).
 
