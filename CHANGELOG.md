@@ -8,6 +8,7 @@ Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's 
 - **Also fixed:** `file://` no longer matches inside a longer word such as `profile://`.
 - **New probes recognised:** `metadata.google.internal` as a request target, `gopher://` and `dict://`, `${jndi:` and its common disguise, `/proc/self/environ` (also `cmdline` and `fd`), `/etc/shadow`, two or more encoded steps up (`..%2F..%2F`), and Interactsh and Burp Collaborator callback addresses.
 - These patterns look at the decoded request (decoded twice), so other encodings of the same probe match too, and only at the request, not the host name or user agent. The ban reason names the pattern, for example `exploit-pattern-match in request line (jndi)`.
+- **Headers are checked too**, on hosts the plugin is assigned to: `${jndi:`, callback addresses and `metadata.google.internal` in any request header (`Referer`, `User-Agent`, `X-Forwarded-Host`, ...). Cookies and authorization headers are skipped, and header content is never logged; the ban reason is `exploit-pattern-match in request header (...)`.
 - **Left out on purpose:** private addresses, `localhost`, `;`, `|`, `$(`, `{{` and a single encoded `..%2F`. Ordinary requests contain them. A request's body stays out of reach: Zoraxy does not show it to plugins.
 
 No settings change and nothing to migrate: replace the binary and restart Zoraxy once. Rollback is putting the old binary back.

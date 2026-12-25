@@ -6,7 +6,8 @@ import (
 )
 
 // injectionPatterns recognise SSRF and injection probes in a request's path and query. They are matched against the percent-decoded
-// request, so one spelling covers every encoding of it, and against the request only, never the host name or user agent.
+// request, so one spelling covers every encoding of it, and against the request only, never the host name or user agent in
+// the log line. MatchHeaders uses some of them for headers.
 //
 // A match refuses and bans the visitor, so each pattern is something no ordinary request holds. Deliberately NOT included: private and
 // loopback addresses, "localhost", ;  |  `  $(  and {{ : network tools, search boxes and pasted code send all of those legitimately.
@@ -32,9 +33,41 @@ var injectionPatterns = []struct {
 // sqlGap is what can stand between two SQL keywords.
 const sqlGap = `(?:[\s\x00(]|/\*!\d*|/\*.*?\*/|\*/)+`
 
-// matchInjection reports which injection pattern (if any) a request matches, decoded once and twice.
-func matchInjection(uri string) (string, bool) {
-	form := uri
+// headerPatterns are the injectionPatterns that no browser sends in a header. The others stay out: a Referer or a forwarded URL can hold
+// any address a visitor came from.
+var headerPatterns = map[string]bool{"cloud-metadata": true, "callback-domain": true, "jndi": true}
+
+// privateHeaders carry a visitor's own credentials and are never looked at.
+var privateHeaders = map[string]bool{"cookie": true, "authorization": true, "proxy-authorization": true}
+
+// MatchHeaders judges a request's headers. The reason names the pattern only, never the header's content.
+func MatchHeaders(headers map[string][]string) (string, bool) {
+	for name, values := range headers {
+		if privateHeaders[strings.ToLower(name)] {
+			continue
+		}
+		for _, v := range values {
+			if strings.EqualFold(strings.TrimSpace(v), "metadata.google.internal") {
+				return headerReason("cloud-metadata"), true
+			}
+			if label, ok := matchPatterns(v, headerPatterns); ok {
+				return headerReason(label), true
+			}
+		}
+	}
+	return "", false
+}
+
+func headerReason(label string) string {
+	return "exploit-pattern-match in request header (" + label + ")"
+}
+
+// matchInjection reports which injection pattern (if any) a request matches.
+func matchInjection(uri string) (string, bool) { return matchPatterns(uri, nil) }
+
+// matchPatterns tries the patterns (only those named in only, if given) on s decoded once and twice.
+func matchPatterns(s string, only map[string]bool) (string, bool) {
+	form := s
 	for i := 0; i < 2; i++ {
 		dec := lenientUnescape(form)
 		if i > 0 && dec == form {
@@ -42,7 +75,7 @@ func matchInjection(uri string) (string, bool) {
 		}
 		form = dec
 		for _, p := range injectionPatterns {
-			if p.re.MatchString(form) {
+			if (only == nil || only[p.label]) && p.re.MatchString(form) {
 				return p.label, true
 			}
 		}

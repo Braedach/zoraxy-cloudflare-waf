@@ -229,6 +229,7 @@ func registerInline(cfgStore *configStore, blk *blocker.Blocker, checker *ipfilt
 	g := inline.New(
 		func() bool { c := cfgStore.get(); return c.Enabled && !c.DryRun },
 		tailer.MatchURI,
+		logtail.MatchHeaders,
 		func(s string) (string, bool) {
 			ip, ok := checker.IsValidBlockCandidate(s)
 			if !ok {
