@@ -84,7 +84,7 @@ funnel (`internal/blocker`):
      `/_profiler/phpinfo`, `/info.php`, `/php.php`, `/i.php` and `/pi.php` at the root), **application configuration and PHP backup copies** (`/config/database.yml`, `/sites/default/settings.php`, `/.my.cnf`, `config.php.bak`, …; at the root and in the frameworks' own folders only) and **hosting-panel and debug endpoints** at the site root (`/___proxy_subdomain_cpanel`, `/server-status`, `/_profiler`,
      `/telescope/requests`, `/trace.axd`, `/@vite/env`) and, new after v0.6.1, **exploit pages of appliances, application servers and routers** (`/mgmt/tm/`, `/+CSCOE+/`, `/remote/fgt_lang`, `/dana-na/`, `/CFIDE/adminapi/`, `/wls-wsat/`, `/invoker/JMXInvokerServlet`, `/boaform/`, `/web.config` and `/WEB-INF/` at the site root, ThinkPHP's `invokefunction`, …; only the exploit's own pages, never a product's login page). Each family has its own switch on the settings page, and a never-ban list covers anything else. Matching is on the request path only,
      case-insensitive, and also on the percent-decoded path;
-   - more than the configured number of **4xx/5xx responses** in the configured window.
+   - more than the configured number of **4xx/5xx responses** in the configured window, or **ten different pages that answered 404** in that window (the same page, images, scripts, styles and the files every browser asks for are not counted).
 
    *Why the path probes exist:* single-page apps answer **any** path with `200` and their index page, so a
    scanner sweeping them never produces the errors the threshold counts. On a real 38-hour sample, the
