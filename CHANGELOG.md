@@ -10,6 +10,13 @@ Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's 
 - **Fixed:** `/.vscode/`, `/.idea/` and `/.config/` matched anywhere in a path and flagged people reading a repository through a git forge. They now match at the site root only.
 - Not added on purpose, because real sites serve them: `/phpmyadmin`, `/adminer.php`, `/jolokia`, `/h2-console`, `/solr/`, `/manager/html`, `/owa`, `/autodiscover`, `/graphql`, `/metrics`, any `*.php` and `/.well-known/*.php`. Nothing to migrate; no version change yet.
 
+## Unreleased (distinct missing pages)
+**A visitor who asks for ten different pages that do not exist is banned, with no list of paths to keep up.** *Why:* the plugin recognises scanners by lists of paths, and a list is always behind the newest scan. The older error rule (30 errors in 60 seconds) counts every error, so a small sweep stays under it and a client retrying one dead address can reach it.
+- Counts different pages that answered 404 (host and path, query and letter case ignored) per client address over the same window as the error rule. The tenth is the trigger, so a sweep of 50 pages is stopped at the tenth instead of the thirtieth. Ban reason: `10 different missing pages (404) within 60s`.
+- Not counted, so a page with broken links is not taken for a sweep: anything but 404, the same page asked again, images, scripts, styles, fonts and media, and `/`, `/favicon.ico`, `/robots.txt`, `/sitemap.xml`, `/ads.txt`, `/manifest.json`, `/apple-touch-icon*`, `/sw.js`.
+- Works from the access log, so the request that makes the tenth is already answered. No new setting; the never-ban list does not apply to it, as for the error rule. The threshold is fixed at ten (what CrowdSec's http-probing uses).
+- **Not tested:** against a real month of traffic. Watch for crawlers that follow many dead links on one site: they can now reach the limit with ten different pages instead of thirty errors.
+
 ## 0.6.1 — 2026-12-25
 **Better recognition of SSRF and injection probes, and one false match fixed.** *Why:* since v0.6.0 a match refuses the visitor at once, so a loose pattern costs more than it did. A review of the exploit patterns with sample requests found one that was too loose and several well-known probes that were missed.
 - **Fixed, a visitor could be banned for ordinary words:** the pattern `union.*select` matched `/student-union/selection`, a search for "trade union may select", and even a host name containing "union" with a path containing "select". It now needs the two words together, as SQL has them, and something to select.

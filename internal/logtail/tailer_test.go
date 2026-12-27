@@ -115,7 +115,7 @@ func TestExistingDetectionsStillWork(t *testing.T) {
 	// 4xx/5xx threshold: exactly one candidate when the 30th error lands, none for 2xx traffic
 	var lines []string
 	for i := 0; i < 35; i++ {
-		lines = append(lines, line("198.51.100.4", "x", "GET", fmt.Sprintf("/missing-%d", i), 404))
+		lines = append(lines, line("198.51.100.4", "x", "GET", fmt.Sprintf("/failing-%d", i), 500))
 	}
 	got = collect(lines...)
 	if len(got) != 1 || !strings.HasPrefix(got[0].Reason, "more than 30 4xx/5xx") {

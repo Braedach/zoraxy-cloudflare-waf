@@ -26,6 +26,7 @@ import (
 
 var (
 	clientRe = regexp.MustCompile(`\[client: ([^\]]+)\]`)
+	originRe = regexp.MustCompile(`\[origin:([^\]]*)\]`)
 	statusRe = regexp.MustCompile(`\b(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) (\S+) (\d{3})\b`)
 
 	// reqRe anchors on the END of the line ("METHOD /path STATUS"), so text inside the origin or user-agent
@@ -289,6 +290,7 @@ type Tailer struct {
 
 	mu      sync.Mutex
 	windows map[string][]time.Time // ip -> timestamps of recent noisy statuses, for the sliding window
+	missing *missingTracker        // ip -> different pages found missing, see missing.go
 
 	// Counters for the periodic heartbeat line - proof in the journal that the tailer is alive
 	// and reading even when nothing suspicious has happened.
@@ -312,6 +314,7 @@ func New(cfg Config, onEvent func(Candidate)) *Tailer {
 		cfg:     cfg,
 		onEvent: onEvent,
 		windows: make(map[string][]time.Time),
+		missing: newMissingTracker(time.Duration(cfg.WindowSeconds) * time.Second),
 	}
 }
 
@@ -456,7 +459,17 @@ func (t *Tailer) handleLine(line string) {
 		return // only 4xx/5xx count toward the noisy-client threshold
 	}
 
-	if t.recordNoisyAndCheckThreshold(ip) {
+	// Both rules look at every error, so that a request counted by one is counted by the other too; one report goes out.
+	noisy := t.recordNoisyAndCheckThreshold(ip)
+	if status == 404 && countsAsMissingPage(statusMatch[2]) && t.missing.add(ip, missingKey(originOf(line), statusMatch[2])) {
+		t.candidates.Add(1)
+		t.onEvent(Candidate{
+			IP:     ip,
+			Reason: fmt.Sprintf("%d different missing pages (404) within %ds", missingPageThreshold, t.cfg.WindowSeconds),
+		})
+		return
+	}
+	if noisy {
 		t.candidates.Add(1)
 		t.onEvent(Candidate{
 			IP:     ip,
@@ -495,4 +508,12 @@ func (t *Tailer) recordNoisyAndCheckThreshold(ip string) bool {
 		t.windows[ip] = kept[len(kept)-t.cfg.Threshold:]
 	}
 	return crossed
+}
+
+// originOf is the host name Zoraxy served the request for, or "" when the line has none.
+func originOf(line string) string {
+	if m := originRe.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
 }
