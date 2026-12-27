@@ -82,7 +82,7 @@ funnel (`internal/blocker`):
      `service-account.yaml`, …), SSH keys (`id_rsa`, `id_ed25519`, …) and, new in v0.4.0, **known exploit endpoints** (`/vendor/phpunit/…`, `/_ignition/`,
      `/debug/default/`, `/vendor/laravel-filemanager`, `/wp-json/gravitysmtp/`, `/Telerik.Web.UI.WebResource.axd`, scanner `…-notfound` canary paths), **PHP diagnostics pages** (`phpinfo.php`, `php-info.php`, `/phpinfo`,
      `/_profiler/phpinfo`, `/info.php`, `/php.php`, `/i.php` and `/pi.php` at the root), **application configuration and PHP backup copies** (`/config/database.yml`, `/sites/default/settings.php`, `/.my.cnf`, `config.php.bak`, …; at the root and in the frameworks' own folders only) and **hosting-panel and debug endpoints** at the site root (`/___proxy_subdomain_cpanel`, `/server-status`, `/_profiler`,
-     `/telescope/requests`, `/trace.axd`, `/@vite/env`). Each family has its own switch on the settings page, and a never-ban list covers anything else. Matching is on the request path only,
+     `/telescope/requests`, `/trace.axd`, `/@vite/env`) and, new after v0.6.1, **exploit pages of appliances, application servers and routers** (`/mgmt/tm/`, `/+CSCOE+/`, `/remote/fgt_lang`, `/dana-na/`, `/CFIDE/adminapi/`, `/wls-wsat/`, `/invoker/JMXInvokerServlet`, `/boaform/`, `/web.config` and `/WEB-INF/` at the site root, ThinkPHP's `invokefunction`, …; only the exploit's own pages, never a product's login page). Each family has its own switch on the settings page, and a never-ban list covers anything else. Matching is on the request path only,
      case-insensitive, and also on the percent-decoded path;
    - more than the configured number of **4xx/5xx responses** in the configured window.
 
@@ -309,8 +309,8 @@ for `partial` in the journal line for that ban, and for blocks still waiting in 
 ## Known limits in detail
 
 - **The plugin and the Cloudflare edge are separate.** The switches and the never-ban list on the settings page change this plugin only. A Cloudflare rule of yours that also blocks a path has to be changed in Cloudflare. If an
-  application you run legitimately serves one of the families' paths, untick the family or add the path to the never-ban list. The older `/.vscode/`, `/.idea/` and `/.config/` patterns match anywhere in the path, so someone
-  reading a repository that contains those folders through a git forge can be flagged; the families added in v0.3.5 and v0.4.0 for agent configuration, CI and panels match at the site root only.
+  application you run legitimately serves one of the families' paths, untick the family or add the path to the never-ban list. The `/.vscode/`, `/.idea/` and `/.config/` patterns match at the site root only (before the next release they matched anywhere in the path, which flagged someone reading a repository that contains those folders through a git forge); `.htaccess`, other credential dotfiles and credential-named files still match anywhere.
+- **Attack strings have their own switch, `attack-strings`.** Path traversal, `/etc/passwd`, `/actuator/`, SQL `UNION SELECT` and delays, `${jndi:`, `php://`, Spring4Shell, Shellshock and SSRF targets in a request are banned unless that family is switched off on the settings page; the never-ban list does not apply to them. Switch it off only for an application that legitimately sends one of them. The checks of request headers stay on.
 - **At most three Cloudflare accounts and five domains (zones) per account.** Each account uses one IP list (the Free plan allows one per account) and each domain needs one free custom-rule slot. Multi-account support has been
   tested against a simulated Cloudflare, not against real second and third accounts; please report how it goes (see [UPGRADING-0.4.0.md](UPGRADING-0.4.0.md)). If one account is down when an address is blocked, that account
   is retried in the background until it takes the block; the others hold it meanwhile.

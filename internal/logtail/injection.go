@@ -28,6 +28,18 @@ var injectionPatterns = []struct {
 	{"callback-domain", regexp.MustCompile(`(?i)\b[a-z0-9]{16,}\.(?:oast\.(?:pro|live|site|online|fun|me)|interact\.sh|burpcollaborator\.net|oastify\.com)\b`)},
 	// ${jndi:...} and its usual disguise, ${${lower:j}ndi:...}
 	{"jndi", regexp.MustCompile(`(?i)\$\{jndi:|\$\{[^{}]{0,20}\$\{(?:lower|upper|env|sys|date|:)[^{}]*\}`)},
+	// Shellshock: a bash function definition followed by a command, "() { :;}; /bin/id". Sent in a header (user agent, cookie names, referer) or in the query.
+	{"shellshock", regexp.MustCompile(`\(\)\s*\{[^}]*\}\s*;`)},
+	// PHP-CGI argument injection (CVE-2024-4577 and its predecessor CVE-2012-1823): a query that starts with a PHP command-line option.
+	{"php-cgi-args", regexp.MustCompile(`(?i)[?&\s](?:-|\x{AD}|\x{FFFD})d\s*(?:allow_url_(?:include|fopen)|auto_(?:prepend|append)_file|open_basedir|disable_functions|cgi\.force_redirect)\b`)},
+	// PHP stream wrappers as a value: php://filter and php://input read source code or run a posted script, phar:// and expect:// run code.
+	{"php-wrapper", regexp.MustCompile(`(?i)(?:[=/]|^)(?:php|phar|expect)://`)},
+	// Windows files that only a file-read probe names. A bare "win.ini" or "boot.ini" as a whole path segment or parameter value.
+	{"windows-file", regexp.MustCompile(`(?i)[/\\=](?:(?:windows|winnt)[/\\]+)?win\.ini(?:$|[?&#/])|[/\\=]boot\.ini(?:$|[?&#/])`)},
+	// A SQL delay call after a quote, bracket or SQL keyword (time-based blind injection). The word "sleep" alone is ordinary English.
+	{"sql-delay", regexp.MustCompile(`(?i)(?:['")]|\b(?:and|or|select|union)\b)[^&]{0,40}\b(?:sleep|pg_sleep|benchmark)\s*\(\s*\d|\bwaitfor\s+delay\s+['"]\d`)},
+	// Spring4Shell: a request parameter that walks to the class loader.
+	{"spring-classloader", regexp.MustCompile(`(?i)\bclass\.module\.classloader|\bclass\[['"]?module['"]?\]\[['"]?classloader`)},
 }
 
 // sqlGap is what can stand between two SQL keywords.
@@ -35,7 +47,7 @@ const sqlGap = `(?:[\s\x00(]|/\*!\d*|/\*.*?\*/|\*/)+`
 
 // headerPatterns are the injectionPatterns that no browser sends in a header. The others stay out: a Referer or a forwarded URL can hold
 // any address a visitor came from.
-var headerPatterns = map[string]bool{"cloud-metadata": true, "callback-domain": true, "jndi": true}
+var headerPatterns = map[string]bool{"cloud-metadata": true, "callback-domain": true, "jndi": true, "shellshock": true}
 
 // privateHeaders carry a visitor's own credentials and are never looked at.
 var privateHeaders = map[string]bool{"cookie": true, "authorization": true, "proxy-authorization": true}
@@ -43,6 +55,10 @@ var privateHeaders = map[string]bool{"cookie": true, "authorization": true, "pro
 // MatchHeaders judges a request's headers. The reason names the pattern only, never the header's content.
 func MatchHeaders(headers map[string][]string) (string, bool) {
 	for name, values := range headers {
+		if strings.EqualFold(name, "X-Middleware-Subrequest") {
+			// Next.js sets this itself between its own parts; a visitor who sends it is trying to skip the site's middleware (CVE-2025-29927).
+			return headerReason("next-middleware"), true
+		}
 		if privateHeaders[strings.ToLower(name)] {
 			continue
 		}
