@@ -95,19 +95,12 @@
   <ul>
     <li>Follows Zoraxy's access log (the current month's <code>zr_YYYY-M.log</code>, from the moment the plugin starts, moving to the next
       month's file by itself) and, if ticked, Zoraxy's own blacklist events.</li>
-    <li>A client IP becomes a block candidate when (1) a request looks like an exploit probe (path traversal, <code>/etc/passwd</code>,
-      actuator endpoints and similar); (2) it asks for a file only scanners ask for, <em>whatever the response status</em> (single-page apps
-      answer such paths with 200, so error counts alone miss those scanners): version-control folders (<code>/.git</code>, <code>/.svn</code>,
-      <code>/.hg</code>), <code>/.env</code>, tool and cloud folders (<code>/.aws</code>, <code>/.docker</code>, <code>/.kube</code>,
-      <code>/.ssh</code>, <code>/.azure</code>, <code>/.gcloud</code>, <code>/.config</code>, <code>/.anthropic</code>, <code>/.vscode</code>,
-      <code>/.idea</code>), credential dotfiles (<code>.netrc</code>, <code>.npmrc</code>, <code>.pypirc</code>, <code>.htpasswd</code>,
-      <code>.htaccess</code>, <code>.bash_history</code>, <code>.DS_Store</code>), AI-coding-agent and CI configuration at the site root
-      (<code>/.claude</code>, <code>/.cursor</code>, <code>/.mcp.json</code>, <code>/.github/</code>, <code>/.gitlab/</code>, <code>/.circleci/</code>,
-      <code>/.gitlab-ci.yml</code>, <code>/.travis.yml</code>, <code>.boto</code>, <code>.s3cfg</code>, <code>.amplifyrc</code>; a git forge showing a repository is
-      not affected, because these match at the root only), files named like credentials (<code>credentials.json</code>,
-      <code>client_secret…</code>, <code>service-account…</code>) and SSH keys (<code>id_rsa</code>, <code>id_ed25519</code>,
-      <code>id_ecdsa</code>); or (3) it makes more than the threshold of 4xx/5xx responses within the window (default 30 in 60 seconds; see
-      <em>Detection thresholds</em>). Matching is on the request path, ignoring case; <code>/.well-known/</code> never matches.</li>
+    <li>A client IP becomes a block candidate when (1) a request carries an attack pattern (path traversal, injection strings, requests aimed at
+      internal or cloud-metadata addresses); (2) it asks for something only scanners ask for, <em>whatever the response status</em> (single-page apps
+      answer such paths with 200, so error counts alone miss those scanners): version-control, environment and credential files, tool and cloud
+      folders, CI and agent configuration, diagnostics pages, and endpoints of known exploits; or (3) it makes more than the threshold of 4xx/5xx
+      responses within the window (default 30 in 60 seconds; see <em>Detection thresholds</em>). Each family has its own switch, listed under
+      <em>Scanner path detection</em> further down this page. Matching is on the request path, ignoring case; <code>/.well-known/</code> never matches.</li>
     <li>Private, loopback, link-local and Cloudflare's own addresses are never blocked. An IP already actioned is skipped until the
       <em>re-block cooldown</em> passes (default 24 hours).</li>
     <li><strong>Two layers, independent:</strong> Cloudflare's edge (primary) and, optionally, Zoraxy's own blacklist. The ban in Zoraxy is made

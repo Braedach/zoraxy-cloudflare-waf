@@ -22,7 +22,7 @@ Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's 
 No settings change and nothing to migrate: replace the binary and restart Zoraxy once. Rollback is putting the old binary back.
 
 ## 0.6.0 — 2026-12-25
-**Scanners can be refused before they are served.** *Why:* a ban made from the access log always comes after the request it is made for, and a short sweep is nearly over by then. In one month of a real log the recognised path also came late in a sweep, typically fifth, probably because a Cloudflare rule had already removed the best-known ones before they reached Zoraxy.
+**Scanners can be refused before they are served.** *Why:* a ban made from the access log always comes after the request it is made for, and a short sweep is nearly over by then. In one month of a real log the recognised path also came late in a sweep, typically fifth, because the best-known ones are often answered or removed before they reach the log.
 - Assign the plugin to a tag in Zoraxy (*Plugins*, *Plugin Map*) and Zoraxy asks it about each request on those hosts. A recognised path is answered `403` without reaching the application, everything after it from that address is refused, and the ban follows within milliseconds. Not assigned, nothing changes. The plugin's page shows whether it is in use. New action source: `inline`.
 - Zoraxy waits for the plugin's answer without a time limit, so the plugin checks every 5 seconds that it still answers and stops itself if it does not. Requests then pass, and nothing is banned until it is started again.
 - The plugin's type is now *Router* (it was *Utilities*), because only a router plugin can be assigned to a tag.
