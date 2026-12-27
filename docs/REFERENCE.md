@@ -89,8 +89,7 @@ funnel (`internal/blocker`):
    *Why the path probes exist:* single-page apps answer **any** path with `200` and their index page, so a
    scanner sweeping them never produces the errors the threshold counts. On a real 38-hour sample, the
    threshold rule flagged 8 scanner IPs and missed 9 more that the path rules catch (17 in total); none of the
-   other ~140 public IPs in that sample was flagged by them. The set is deliberately narrow: bare `.php`, `wp-*`,
-   `config.json`, `.zip`/`.bak`/`.sql` are **not** included (`phpinfo` pages are, from v0.4.0, and can be switched off), because legitimate sites use them and a false
+   other ~140 public IPs in that sample was flagged by them. The set is deliberately narrow, because a false
    positive locks an operator out of their own site. `/.well-known/` (ACME, webfinger, nodeinfo) never
    matches. One exact-path exception exists, for an application's own front-end file that looks like a probe:
    n8n's `/types/credentials.json` (a static list of credential *types*). It matches the whole path only, so

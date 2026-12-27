@@ -104,7 +104,7 @@ Everything here takes effect when you press Save; none of it needs a restart.
 | One Cloudflare account is failing. | The others still hold every ban. The action shows **partial** and names the account; fix its token, list or rule slot and press **Test** on its tab. An address that failed on one account is not retried there until the re-block cooldown (default 24 hours) passes (v0.5.0 and later retry it in the background). |
 | You no longer want an account or domain protected. | Untick **Enabled** on that account's tab, or remove the Zone ID, and Save. The list and rule the plugin created there stay in Cloudflare (see "Rollback", step 3, to remove them). |
 | The plugin will not start or the page will not load. | Read the journal for the reason. Restore the settings backup (step 1 of "Install") and restart Zoraxy. Last resort: rename `cloudflarewaf.json` aside; the plugin then starts disabled and in dry run with default settings (you will need to enter the token again). |
-| Rule 3 (or any Cloudflare rule of yours) also blocks a path. | The plugin's switches do not change your Cloudflare rules. Change that rule in Cloudflare. |
+| One of your own Cloudflare rules also blocks a path. | The plugin's switches do not change your Cloudflare rules. Change that rule in Cloudflare. |
 
 ## Rollback
 

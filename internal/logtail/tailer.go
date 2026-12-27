@@ -73,7 +73,7 @@ var probePatterns = []struct {
 	// exploit-endpoints: paths of known remote-code-execution holes that no site serves on purpose (PHPUnit's eval-stdin,
 	// Laravel Ignition, Yii debug, laravel-filemanager, a WordPress plugin CVE, and the "-notfound" canary paths some
 	// scanners use to learn how a server answers a missing page) and Telerik UI's upload handler /Telerik.Web.UI.WebResource.axd
-	// (CVE-2017-9248, CVE-2019-18935: remote code execution on ASP.NET sites; the plugin's sites run none, so any request is a scan). Eleven scanners that never tripped the error threshold
+	// (CVE-2017-9248, CVE-2019-18935: remote code execution on ASP.NET sites, so a request for them on a site that does not run ASP.NET is a scan). Eleven scanners that never tripped the error threshold
 	// (8 to 101 requests each) asked for these.
 	{"exploit-endpoints", regexp.MustCompile(`(?i)/vendor/(phpunit|laravel-filemanager)(/|$|\?)|/_ignition/|/debug/default/|/wp-json/gravitysmtp/|/ps-[0-9a-f]{8,}-[0-9a-f]+-notfound|/Telerik\.Web\.UI\.WebResource\.axd`)},
 	// php-diagnostics: phpinfo pages. A person never needs one from the public internet; an admin who does can untick the
