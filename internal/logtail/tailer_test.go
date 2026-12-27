@@ -386,6 +386,7 @@ func TestNewFamilies_RealScannerPathsAreFlaggedWithTheRightLabel(t *testing.T) {
 			"/vendor/laravel-filemanager/js/script.js", "/public/vendor/laravel-filemanager/js/script.js",
 			"/wp-json/gravitysmtp/v1/tests/mock-data?page=gravitysmtp-settings",
 			"/ps-18dad9886074beaa-1904a0-notfound", "/ps-18d8c4ff4eec5aa6-20029-notfound",
+			"/Telerik.Web.UI.WebResource.axd?type=rau", "/telerik.web.ui.webresource.axd",
 		},
 		"php-diagnostics": {
 			"/phpinfo.php", "/php-info.php", "/php_info.php", "/_phpinfo.php", "/pinfo.php", "/info.php", "/phpinfo", "/phpinfo/", "/phpinfo?x=1",
@@ -420,7 +421,7 @@ func TestNewFamilies_OrdinaryPathsAreNeverFlagged(t *testing.T) {
 		"/ignition", "/debug", "/debug/default", "/debugging/default/view", "/notfound", "/ps-notfound", "/ps-123-notfound",
 		"/about/info.php", "/information.php", "/info", "/information", "/phpinfo-explained", "/blog/phpinfo-explained", "/php-info-article",
 		"/docs/server-status", "/blog/server-status-page", "/server-status-page", "/server-statuses", "/_profilerx", "/api/_profiler",
-		"/telescope", "/trace", "/vite/env", "/@vite/client", "/___proxy", "/cpanel",
+		"/telescope", "/Telerik", "/trace", "/vite/env", "/@vite/client", "/___proxy", "/cpanel",
 		"/graphql", "/login", "/api", "/about", "/config.json", "/config.js", "/env.js", "/runtime-config.js", "/env", "/console/",
 	}
 	for _, p := range paths {
