@@ -187,7 +187,7 @@ func mustSettings(t *testing.T, disabled, allow []string) *ProbeSettings {
 }
 
 func TestProbeCategories_ListIsStableAndComplete(t *testing.T) {
-	want := []string{"vcs", "dotenv", "tool-or-cloud-dir", "credential-dotfile", "agent-config", "ci-config", "credential-file", "ssh-key", "exploit-endpoints", "php-diagnostics", "app-config", "panel-and-debug"}
+	want := []string{"vcs", "dotenv", "tool-or-cloud-dir", "credential-dotfile", "agent-config", "ci-config", "credential-file", "ssh-key", "exploit-endpoints", "php-diagnostics", "app-config", "panel-and-debug", "edge-and-server-exploits", "attack-strings"}
 	got := ProbeCategories()
 	if len(got) != len(want) {
 		t.Fatalf("categories = %v, want %v (the settings page lists these; update both)", got, want)
@@ -388,6 +388,17 @@ func TestNewFamilies_RealScannerPathsAreFlaggedWithTheRightLabel(t *testing.T) {
 			"/ps-18dad9886074beaa-1904a0-notfound", "/ps-18d8c4ff4eec5aa6-20029-notfound",
 			"/Telerik.Web.UI.WebResource.axd?type=rau", "/telerik.web.ui.webresource.axd",
 		},
+		"edge-and-server-exploits": {
+			"/invoker/JMXInvokerServlet", "/jmx-console/HtmlAdaptor?action=x", "/web-console/ServerInfo.jsp", "/mgmt/tm/util/bash", "/mgmt/shared/authn/login",
+			"/tmui/login.jsp/..;/tmui/locallb/workspace/fileRead.jsp", "/+CSCOE+/logon.html", "/+CSCOT+/translation-table", "/remote/fgt_lang?lang=x",
+			"/remote/logincheck", "/dana-na/auth/url_default/welcome.cgi", "/dana-ws/saml20.ws", "/vpns/portal/scripts/newbm.pl", "/CFIDE/adminapi/accessmanager.cfc",
+			"/CFIDE/wizards/common/_logintowizard.cfm", "/cf_scripts/scripts/ajax/ckeditor/ckeditor.js", "/wls-wsat/CoordinatorPortType", "/_async/AsyncResponseService",
+			"/bea_wls_internal/classes/", "/boaform/admin/formLogin", "/GponForm/diag_Form?images/", "/goform/setMac", "/cgi-bin/luci/;stok=/locale",
+			"/cgi-bin/ViewLog.asp", "/cgi-bin/mainfunction.cgi?action=login", "/setup.cgi?next_file=netgear.cfg", "/apply_sec.cgi", "/web.config", "/WEB-INF/web.xml",
+			"/elmah.axd", "/ui/vropspluginui/rest/services/uploadova", "/analytics/ceip/sdk/..;/..;/", "/sites/x/_layouts/15/ToolPane.aspx?DisplayMode=Edit",
+			"/webtools/control/main/", "/api/jsonws/invoke", "/pages/createpage-entervariables.action?SpaceKey=x", "/template/aui/text-inline.vm",
+			"/index.php?s=/Index/\\think\\app/invokefunction&function=call_user_func_array", "/?s=index/think%5Capp/invokefunction",
+		},
 		"php-diagnostics": {
 			"/phpinfo.php", "/php-info.php", "/php_info.php", "/_phpinfo.php", "/pinfo.php", "/info.php", "/phpinfo", "/phpinfo/", "/phpinfo?x=1",
 			"/_profiler/phpinfo", "/api/phpinfo.php", "/admin/phpinfo.php", "/public/phpinfo.php", "/PHPINFO.PHP",
@@ -422,6 +433,11 @@ func TestNewFamilies_OrdinaryPathsAreNeverFlagged(t *testing.T) {
 		"/about/info.php", "/information.php", "/info", "/information", "/phpinfo-explained", "/blog/phpinfo-explained", "/php-info-article",
 		"/docs/server-status", "/blog/server-status-page", "/server-status-page", "/server-statuses", "/_profilerx", "/api/_profiler",
 		"/telescope", "/Telerik", "/trace", "/vite/env", "/@vite/client", "/___proxy", "/cpanel",
+		// pages of the products themselves, which a real site may serve, and look-alikes of the new family
+		"/remote/", "/remote.php/dav", "/remote/login", "/dana/", "/dana-nasa/", "/vpn/", "/vpns", "/mgmt/", "/mgmt/tm", "/tmuix/", "/jmx-console/", "/web-console/", "/console/login",
+		"/owa/", "/autodiscover/autodiscover.xml", "/phpmyadmin/", "/jolokia/", "/h2-console/", "/solr/", "/manager/html", "/cgi-bin/", "/cgi-bin/printenv.cgi", "/goforms/", "/setup.cgi.html",
+		"/owner/repo/src/branch/main/web.config", "/owner/repo/src/main/WEB-INF/web.xml", "/blog/elmah.axd-guide", "/docs/think-app", "/analytics/", "/ui/", "/webtools/", "/_async", "/_asyncio/",
+		"/.config-guide", "/blog/.vscode-tips", "/owner/repo/src/branch/main/.vscode/settings.json", "/owner/repo/src/main/.idea/workspace.xml", "/owner/repo/src/main/.config/app.toml",
 		"/graphql", "/login", "/api", "/about", "/config.json", "/config.js", "/env.js", "/runtime-config.js", "/env", "/console/",
 	}
 	for _, p := range paths {
@@ -433,10 +449,11 @@ func TestNewFamilies_OrdinaryPathsAreNeverFlagged(t *testing.T) {
 
 func TestNewFamilies_EachHasItsOwnSwitch(t *testing.T) {
 	for fam, p := range map[string]string{
-		"exploit-endpoints": "/_ignition/execute-solution",
-		"php-diagnostics":   "/phpinfo.php",
-		"app-config":        "/config/database.yml",
-		"panel-and-debug":   "/server-status",
+		"exploit-endpoints":        "/_ignition/execute-solution",
+		"php-diagnostics":          "/phpinfo.php",
+		"app-config":               "/config/database.yml",
+		"panel-and-debug":          "/server-status",
+		"edge-and-server-exploits": "/mgmt/tm/util/bash",
 	} {
 		l := line("203.0.113.9", "UA", "GET", p, 200)
 		if got := collectWith(mustSettings(t, []string{fam}, nil), l); len(got) != 0 {
@@ -485,5 +502,31 @@ func TestMatchURIAgreesWithTheLog(t *testing.T) {
 		if _, ok := tl.MatchURI(uri); ok {
 			t.Errorf("%s flagged against the operator's settings", uri)
 		}
+	}
+}
+
+func TestAttackStrings_HaveTheirOwnSwitch(t *testing.T) {
+	uris := []string{"/app/../../x", "/?f=/etc/passwd", "/actuator/health", "/?q=1+union+select+1", "/?u=gopher://x", "/?q=${jndi:ldap://x}", "/?f=php://input", "/?id=1'+and+sleep(5)--", "/dump.sql"}
+	off := mustSettings(t, []string{AttackStringsCategory}, nil)
+	for _, u := range uris {
+		l := line("203.0.113.9", "UA", "GET", u, 200)
+		if got := collect(l); len(got) != 1 {
+			t.Errorf("%s: with the switch on it must be flagged, got %+v", u, got)
+		}
+		if got := collectWith(off, l); len(got) != 0 {
+			t.Errorf("%s: with attack-strings switched off it must not be flagged, got %+v", u, got)
+		}
+		tl := New(Config{Threshold: 30, WindowSeconds: 60}, func(Candidate) {})
+		tl.SetProbeSettings(off)
+		if reason, ok := tl.MatchURI(u); ok {
+			t.Errorf("%s: the question before serving ignores the switch: %s", u, reason)
+		}
+	}
+	// the path families are untouched by it, and the header checks stay on
+	if got := collectWith(off, line("203.0.113.9", "UA", "GET", "/.git/config", 200)); len(got) != 1 {
+		t.Errorf("a path family must stay on, got %+v", got)
+	}
+	if _, ok := MatchHeaders(map[string][]string{"User-Agent": {"${jndi:ldap://x/a}"}}); !ok {
+		t.Error("header checks are not part of the switch")
 	}
 }

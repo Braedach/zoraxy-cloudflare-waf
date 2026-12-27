@@ -30,7 +30,13 @@ func TestInjection_ProbesAreFlagged(t *testing.T) {
 			"/?u=http://" + random + ".oast.fun", "/?u=https%3A%2F%2Fx." + random + ".oast.site%2Fa",
 			"/?u=" + random + ".burpcollaborator.net", "/?u=//" + random + ".oastify.com/",
 		},
-		"jndi": {"/?q=${jndi:ldap://x/a}", "/?q=%24%7Bjndi%3Aldap%3A%2F%2Fx%7D", "/?q=${${lower:j}ndi:ldap://x}", "/?q=$%7B$%7B::-j%7Dndi:rmi://x%7D"},
+		"jndi":               {"/?q=${jndi:ldap://x/a}", "/?q=%24%7Bjndi%3Aldap%3A%2F%2Fx%7D", "/?q=${${lower:j}ndi:ldap://x}", "/?q=$%7B$%7B::-j%7Dndi:rmi://x%7D"},
+		"shellshock":         {"/cgi-bin/x?a=()%20%7B%20:;%7D;%20/bin/id", "/?a=%28%29%20%7B%20%3A%3B%7D%3B%20id"},
+		"php-wrapper":        {"/?page=php://filter/convert.base64-encode/resource=index", "/?f=php%3A%2F%2Finput", "/?f=phar://x.jpg/a", "/?f=expect://id"},
+		"windows-file":       {"/?f=/windows/win.ini", "/?f=C:%5Cwindows%5Cwin.ini", "/?file=boot.ini", "/?f=winnt/win.ini"},
+		"sql-delay":          {"/?id=1'+and+sleep(5)--", "/?id=1)%20or%20pg_sleep(5)--", "/?id=1;waitfor%20delay%20'0:0:5'--", "/?id=1'+and+benchmark(1000000,md5(1))--"},
+		"spring-classloader": {"/?class.module.classLoader.resources.context.parent.pipeline.first.pattern=x", "/?class%5B%27module%27%5D%5B%27classLoader%27%5D=x"},
+		"php-cgi-args":       {"/index.php?-d+allow_url_include%3d1+-d+auto_prepend_file%3dphp://input", "/index.php?%ADd+allow_url_include=1", "/?-d+allow_url_include=1"},
 	} {
 		for _, uri := range uris {
 			if got, ok := matchInjection(uri); !ok || got != label {
@@ -59,6 +65,9 @@ func TestInjection_OrdinaryRequestsAreNeverFlagged(t *testing.T) {
 		// talking about the services is not using them
 		"/?q=what+is+metadata.google.internal", "/?u=https://interact.sh/", "/?u=https://docs.oast.fun/", "/?q=burpcollaborator.net",
 		"/etc/passwords-guide", "/?q=jndi:+how+it+works", "/", "/?redirect=https%3A%2F%2Fapp.example.com%2Fa%2Fb",
+		// words of the new patterns in ordinary use
+		"/?q=sleep(5)+hours+a+night", "/?q=how+to+sleep+well", "/?q=benchmark(s)+2026", "/?q=php+wrapper+docs", "/docs/phpwrapper", "/?q=what+is+php://+in+urls",
+		"/win.ini-explained", "/wiki/boot.ini-file", "/?q=class+module+loader", "/?t=-debug", "/?x=a-d+allow+me", "/?x=() => {}", "/?cb=function() { return 1; }",
 	} {
 		tl := New(Config{Threshold: 30, WindowSeconds: 60}, func(Candidate) {})
 		if reason, ok := tl.MatchURI(uri); ok {
@@ -87,6 +96,10 @@ func TestMatchHeaders(t *testing.T) {
 		{"Referer", "http://" + random + ".oast.fun/a", "callback-domain"},
 		{"X-Forwarded-Host", random + ".oastify.com", "callback-domain"},
 		{"X-Forwarded-Host", "metadata.google.internal", "cloud-metadata"},
+		{"User-Agent", "() { :;}; /bin/bash -c 'id'", "shellshock"},
+		{"Cookie-Test", "() { :; }; echo", "shellshock"},
+		{"X-Middleware-Subrequest", "middleware:middleware:middleware", "next-middleware"},
+		{"x-middleware-subrequest", "", "next-middleware"},
 		{"X-Original-Url", "http://metadata.google.internal/", "cloud-metadata"},
 		// ordinary headers, and patterns that count in a request but not in a header
 		{"User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)", ""},

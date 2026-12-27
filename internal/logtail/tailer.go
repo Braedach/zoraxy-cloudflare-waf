@@ -53,7 +53,7 @@ var probePatterns = []struct {
 }{
 	{"vcs", regexp.MustCompile(`(?i)/\.(git|svn|hg)(/|$|\?)`)},
 	{"dotenv", regexp.MustCompile(`(?i)/\.env(?:[^a-z]|$)`)},
-	{"tool-or-cloud-dir", regexp.MustCompile(`(?i)/\.(aws|docker|kube|ssh|azure|gcloud|config|anthropic|vscode|idea)(/|$|\?)`)},
+	{"tool-or-cloud-dir", regexp.MustCompile(`(?i)/\.(aws|docker|kube|ssh|azure|gcloud|anthropic)(/|$|\?)|^/\.(config|vscode|idea)(/|$|\?)`)},
 	{"credential-dotfile", regexp.MustCompile(`(?i)/\.(netrc|npmrc|pypirc|htpasswd|htaccess|bash_history|ds_store)(?:[^a-z0-9_]|$)`)},
 	// AI-coding-agent configuration (settings, MCP server definitions and the credentials inside them), CI pipeline
 	// definitions and three more credential dotfiles. Sweeps for these appeared in November 2026; no site serves
@@ -85,6 +85,17 @@ var probePatterns = []struct {
 	{"app-config", regexp.MustCompile(`(?i)^/(app/)?config/((parameters|database|databases|secrets)\.ya?ml|settings\.inc\.php)(?:\?|$)|^/(parameters\.ya?ml|robomongo\.json|cpanel\.config|redis\.conf|dump\.rdb|\.my\.cnf|\.dev\.vars|sites/default/settings\.php|app/etc/(env\.php|local\.xml))(?:\?|$)|^/[^?]*\.php(\.(bak|old|save|swp|orig)|~)(?:\?|$)`)},
 	// panel-and-debug: hosting-panel proxy paths and framework or server debug endpoints, at the site root only.
 	{"panel-and-debug", regexp.MustCompile(`(?i)/___proxy_subdomain_(whm|cpanel|webmail)|^/(server-status|_profiler|telescope/requests|trace\.axd|@vite/env)(?:[/?]|$)`)},
+	// edge-and-server-exploits: the entry pages of exploits for appliances, application servers and routers that CISA lists as exploited
+	// (F5, Cisco, Fortinet, Ivanti/Pulse, Citrix, ColdFusion, WebLogic, JBoss, Confluence, vCenter, SharePoint, OFBiz, Liferay, ThinkPHP) and for home routers, plus ASP.NET and Java
+	// files a server must never hand out. Only the paths of the exploit itself, never a product's login page, which a real site may serve:
+	// a scanner sends these to every site in the hope that one runs the product. Checked against nuclei's templates for CISA's exploited list
+	// (December 2026); see docs/REFERENCE.md. Mostly anchored at the site root so a git forge showing a repository is not flagged.
+	{"edge-and-server-exploits", regexp.MustCompile(`(?i)^/(?:jmx-console/HtmlAdaptor|web-console/(?:Invoker|ServerInfo\.jsp)|invoker/(?:JMX|EJB)InvokerServlet)` +
+		`|^/(?:mgmt/(?:tm|shared/authn)|tmui)/|^/\+CSCO[ET]\+/|^/remote/(?:fgt_lang|logincheck|hostcheck_validate)|^/dana-(?:na|ws|cached)/|^/vpns/` +
+		`|^/CFIDE/(?:adminapi|administrator|wizards)/|^/cf_scripts/scripts/ajax/|^/(?:wls-wsat|bea_wls_internal|_async)/` +
+		`|^/(?:boaform|GponForm|goform)/|^/cgi-bin/(?:luci|ViewLog\.asp|mainfunction\.cgi|supportInstaller|config\.exp|file_transfer\.cgi)|^/(?:setup|apply_sec)\.cgi(?:\?|$)` +
+		`|^/(?:web\.config|elmah\.axd|WEB-INF/)|^/ui/vropspluginui|^/analytics/ceip/|/_layouts/\d+/ToolPane\.aspx|^/webtools/control/|^/api/jsonws/invoke` +
+		`|/pages/createpage-entervariables\.action|/template/aui/text-inline\.vm|think(?:\\|/)app/invokefunction`)},
 }
 
 // knownLegitimatePaths are exact request paths that look like probes to a pattern but are an application's own
@@ -126,8 +137,13 @@ func ProbeCategories() []string {
 			out = append(out, p.label)
 		}
 	}
-	return out
+	return append(out, AttackStringsCategory)
 }
+
+// AttackStringsCategory is the switch for the attack strings in a request: path traversal, /etc/passwd, /actuator/, SQL UNION SELECT, ${jndi:,
+// SSRF targets and the like (exploitRe and injectionPatterns). It sits beside the path families so that an operator whose own application
+// legitimately sends one of them can switch it off. The checks of request headers are not part of it: no browser sends those.
+const AttackStringsCategory = "attack-strings"
 
 // NormaliseProbeSettings validates and tidies what the operator entered: unknown categories are an error (a typo
 // must not silently leave a category on), entries are trimmed and de-duplicated, an allow entry must be an absolute
@@ -398,11 +414,13 @@ func (t *Tailer) probeReason(uri string) (string, bool) {
 // MatchURI judges a request URI by the same rules as a log line, before the request is served. The 4xx/5xx threshold has no part in
 // it: that needs the answers.
 func (t *Tailer) MatchURI(uri string) (string, bool) {
-	if exploitRe.MatchString(uri) {
-		return "exploit-pattern-match in request line", true
-	}
-	if label, ok := matchInjection(uri); ok {
-		return "exploit-pattern-match in request line (" + label + ")", true
+	if !t.probes.Load().off(AttackStringsCategory) {
+		if exploitRe.MatchString(uri) {
+			return "exploit-pattern-match in request line", true
+		}
+		if label, ok := matchInjection(uri); ok {
+			return "exploit-pattern-match in request line (" + label + ")", true
+		}
 	}
 	return t.probeReason(uri)
 }
@@ -415,7 +433,7 @@ func (t *Tailer) handleLine(line string) {
 	}
 	ip := clientMatch[1]
 
-	if exploitRe.MatchString(line) {
+	if exploitRe.MatchString(line) && !t.probes.Load().off(AttackStringsCategory) {
 		t.candidates.Add(1)
 		t.onEvent(Candidate{IP: ip, Reason: "exploit-pattern-match in request line"})
 		return

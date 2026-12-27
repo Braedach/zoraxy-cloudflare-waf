@@ -2,6 +2,14 @@
 
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
+## Unreleased
+**More known exploits recognised, and two weak spots fixed.** *Why:* the paths and strings the plugin recognises are a hand-kept list, and a review against public scanner lists (CISA's exploited vulnerabilities, nuclei's templates, the OWASP Core Rule Set) found whole kinds of well-known probes missing. Of the 557 exploited vulnerabilities that nuclei can test over HTTP, the plugin recognised a request for 77 before this change and 123 after it.
+- **New family `edge-and-server-exploits`:** the exploit pages of F5, Cisco, Fortinet, Ivanti/Pulse and Citrix appliances, ColdFusion, WebLogic, JBoss, Confluence, vCenter, SharePoint, OFBiz, Liferay and ThinkPHP, home-router exploit pages (`/boaform/`, `/GponForm/`, `/cgi-bin/luci`, …), and `/web.config`, `/elmah.axd` and `/WEB-INF/` at the site root. A product's login page is not in it, because a real site may serve one. Own switch on the settings page.
+- **New attack strings:** Shellshock, `php://` `phar://` `expect://`, `win.ini` and `boot.ini`, SQL delays (`sleep(`, `pg_sleep(`, `waitfor delay`), Spring4Shell and PHP-CGI argument injection (CVE-2024-4577). The `X-Middleware-Subrequest` header (Next.js, CVE-2025-29927) and Shellshock in a header are refused too.
+- **New switch `attack-strings`** for all the attack strings, which had none: an application that legitimately sends one of them no longer has to live with the bans. 
+- **Fixed:** `/.vscode/`, `/.idea/` and `/.config/` matched anywhere in a path and flagged people reading a repository through a git forge. They now match at the site root only.
+- Not added on purpose, because real sites serve them: `/phpmyadmin`, `/adminer.php`, `/jolokia`, `/h2-console`, `/solr/`, `/manager/html`, `/owa`, `/autodiscover`, `/graphql`, `/metrics`, any `*.php` and `/.well-known/*.php`. Nothing to migrate; no version change yet.
+
 ## 0.6.1 — 2026-12-25
 **Better recognition of SSRF and injection probes, and one false match fixed.** *Why:* since v0.6.0 a match refuses the visitor at once, so a loose pattern costs more than it did. A review of the exploit patterns with sample requests found one that was too loose and several well-known probes that were missed.
 - **Fixed, a visitor could be banned for ordinary words:** the pattern `union.*select` matched `/student-union/selection`, a search for "trade union may select", and even a host name containing "union" with a path containing "select". It now needs the two words together, as SQL has them, and something to select.

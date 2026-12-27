@@ -466,7 +466,7 @@ function loadZoraxyRules() {
 const PROBE_CATEGORIES = [
   { id: "vcs", text: "Version-control folders", ex: "/.git, /.svn, /.hg" },
   { id: "dotenv", text: "Environment files", ex: "/.env and variants" },
-  { id: "tool-or-cloud-dir", text: "Tool and cloud folders", ex: "/.aws, /.docker, /.kube, /.ssh, /.azure, /.gcloud, /.config, /.anthropic, /.vscode, /.idea" },
+  { id: "tool-or-cloud-dir", text: "Tool and cloud folders", ex: "/.aws, /.docker, /.kube, /.ssh, /.azure, /.gcloud, /.anthropic; at the site root: /.config, /.vscode, /.idea" },
   { id: "credential-dotfile", text: "Credential dotfiles", ex: ".netrc, .npmrc, .pypirc, .htpasswd, .htaccess, .bash_history, .DS_Store; at the site root: .boto, .s3cfg, .amplifyrc" },
   { id: "agent-config", text: "AI-coding-agent configuration (site root only)", ex: "/.claude, /.cursor, /.mcp.json" },
   { id: "ci-config", text: "CI definitions (site root only)", ex: "/.github/, /.gitlab/, /.circleci/, /.gitlab-ci.yml, /.travis.yml" },
@@ -476,6 +476,8 @@ const PROBE_CATEGORIES = [
   { id: "php-diagnostics", text: "PHP diagnostics pages", ex: "phpinfo.php, php-info.php, /phpinfo, /info.php, /php.php, /i.php, /pi.php (root only), /_profiler/phpinfo" },
   { id: "app-config", text: "Application configuration and PHP backup copies", ex: "/config/database.yml, /app/config/parameters.yml, /sites/default/settings.php, /app/etc/env.php, /.my.cnf, config.php.bak" },
   { id: "panel-and-debug", text: "Hosting-panel and debug endpoints (site root only)", ex: "/___proxy_subdomain_cpanel, /server-status, /_profiler, /telescope/requests, /trace.axd, /@vite/env" },
+  { id: "edge-and-server-exploits", text: "Exploit pages of appliances, application servers and routers", ex: "/mgmt/tm/, /+CSCOE+/, /remote/fgt_lang, /dana-na/, /CFIDE/adminapi/, /wls-wsat/, /boaform/, /web.config, /WEB-INF/, ThinkPHP invokefunction" },
+  { id: "attack-strings", text: "Attack strings in a request", ex: "../, /etc/passwd, /actuator/, SQL UNION SELECT, ${jndi:, php://, Spring4Shell, SQL delays, Shellshock, cloud-metadata addresses" },
 ];
 
 function renderProbeCats(disabled) {
