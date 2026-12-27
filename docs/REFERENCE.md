@@ -80,7 +80,7 @@ funnel (`internal/blocker`):
      (`/.github/`, `/.gitlab/`, `/.circleci/`, `/.gitlab-ci.yml`, `/.travis.yml`) — these last three groups match **at the site root only**, so a git forge showing a
      repository (`/owner/repo/src/branch/main/.github/…`) is never flagged — credential-named files (`credentials.json`, `client_secret.json`,
      `service-account.yaml`, …), SSH keys (`id_rsa`, `id_ed25519`, …) and, new in v0.4.0, **known exploit endpoints** (`/vendor/phpunit/…`, `/_ignition/`,
-     `/debug/default/`, `/vendor/laravel-filemanager`, `/wp-json/gravitysmtp/`, scanner `…-notfound` canary paths), **PHP diagnostics pages** (`phpinfo.php`, `php-info.php`, `/phpinfo`,
+     `/debug/default/`, `/vendor/laravel-filemanager`, `/wp-json/gravitysmtp/`, `/Telerik.Web.UI.WebResource.axd`, scanner `…-notfound` canary paths), **PHP diagnostics pages** (`phpinfo.php`, `php-info.php`, `/phpinfo`,
      `/_profiler/phpinfo`, `/info.php`, `/php.php`, `/i.php` and `/pi.php` at the root), **application configuration and PHP backup copies** (`/config/database.yml`, `/sites/default/settings.php`, `/.my.cnf`, `config.php.bak`, …; at the root and in the frameworks' own folders only) and **hosting-panel and debug endpoints** at the site root (`/___proxy_subdomain_cpanel`, `/server-status`, `/_profiler`,
      `/telescope/requests`, `/trace.axd`, `/@vite/env`). Each family has its own switch on the settings page, and a never-ban list covers anything else. Matching is on the request path only,
      case-insensitive, and also on the percent-decoded path;
