@@ -2,6 +2,8 @@
 
 This guide covers what v0.4.0 changes, how to install it, how to **mitigate** a problem without going back, how to **roll back**, and what was tested. Read "Is it a breaking change?" first.
 
+> **Going to v0.6.2 (28 December 2026)?** Follow the same install and rollback steps, with `v0.6.2` in the two download addresses. There are no new settings.
+>
 > **Going to v0.6.1 (25 December 2026)?** Follow the same install and rollback steps, with `v0.6.1` in the two download addresses. There are no new settings; from v0.6.0 the plugin stays assigned to its tag.
 
 > **Going to v0.6.0 (25 December 2026)?** Follow the same install and rollback steps, with `v0.6.0` in the two download addresses. There are no new settings. Then switch the new part on: assign the plugin to

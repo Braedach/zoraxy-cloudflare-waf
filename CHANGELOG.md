@@ -2,20 +2,22 @@
 
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
-## Unreleased
+## 0.6.2 — 2026-12-28
+
 **More known exploits recognised, and two weak spots fixed.** *Why:* the paths and strings the plugin recognises are a hand-kept list, and a review against public scanner lists (CISA's exploited vulnerabilities, nuclei's templates, the OWASP Core Rule Set) found whole kinds of well-known probes missing. Of the 557 exploited vulnerabilities that nuclei can test over HTTP, the plugin recognised a request for 77 before this change and 123 after it.
 - **New family `edge-and-server-exploits`:** the exploit pages of F5, Cisco, Fortinet, Ivanti/Pulse and Citrix appliances, ColdFusion, WebLogic, JBoss, Confluence, vCenter, SharePoint, OFBiz, Liferay and ThinkPHP, home-router exploit pages (`/boaform/`, `/GponForm/`, `/cgi-bin/luci`, …), and `/web.config`, `/elmah.axd` and `/WEB-INF/` at the site root. A product's login page is not in it, because a real site may serve one. Own switch on the settings page.
 - **New attack strings:** Shellshock, `php://` `phar://` `expect://`, `win.ini` and `boot.ini`, SQL delays (`sleep(`, `pg_sleep(`, `waitfor delay`), Spring4Shell and PHP-CGI argument injection (CVE-2024-4577). The `X-Middleware-Subrequest` header (Next.js, CVE-2025-29927) and Shellshock in a header are refused too.
 - **New switch `attack-strings`** for all the attack strings, which had none: an application that legitimately sends one of them no longer has to live with the bans. 
 - **Fixed:** `/.vscode/`, `/.idea/` and `/.config/` matched anywhere in a path and flagged people reading a repository through a git forge. They now match at the site root only.
-- Not added on purpose, because real sites serve them: `/phpmyadmin`, `/adminer.php`, `/jolokia`, `/h2-console`, `/solr/`, `/manager/html`, `/owa`, `/autodiscover`, `/graphql`, `/metrics`, any `*.php` and `/.well-known/*.php`. Nothing to migrate; no version change yet.
+- Not added on purpose, because real sites serve them: `/phpmyadmin`, `/adminer.php`, `/jolokia`, `/h2-console`, `/solr/`, `/manager/html`, `/owa`, `/autodiscover`, `/graphql`, `/metrics`, any `*.php` and `/.well-known/*.php`. Nothing to migrate: replace the binary and restart Zoraxy once.
 
-## Unreleased (distinct missing pages)
+### Also in 0.6.2: distinct missing pages
 **A visitor who asks for ten different pages that do not exist is banned, with no list of paths to keep up.** *Why:* the plugin recognises scanners by lists of paths, and a list is always behind the newest scan. The older error rule (30 errors in 60 seconds) counts every error, so a small sweep stays under it and a client retrying one dead address can reach it.
 - Counts different pages that answered 404 (host and path, query and letter case ignored) per client address over the same window as the error rule. The tenth is the trigger, so a sweep of 50 pages is stopped at the tenth instead of the thirtieth. Ban reason: `10 different missing pages (404) within 60s`.
 - Not counted, so a page with broken links is not taken for a sweep: anything but 404, the same page asked again, images, scripts, styles, fonts and media, and `/`, `/favicon.ico`, `/robots.txt`, `/sitemap.xml`, `/ads.txt`, `/manifest.json`, `/apple-touch-icon*`, `/sw.js`.
 - Works from the access log, so the request that makes the tenth is already answered. No new setting; the never-ban list does not apply to it, as for the error rule. The threshold is fixed at ten (what CrowdSec's http-probing uses).
 - **Not tested:** against a real month of traffic. Watch for crawlers that follow many dead links on one site: they can now reach the limit with ten different pages instead of thirty errors.
+- **New script `scripts/missing-pages-bans.sh`:** lists the bans made by the ten-different-missing-pages rule and, given Zoraxy's access log, the paths and commonest user agent behind each, with client addresses shown as letters. Use it after the install to spot a false ban (a crawler or an ordinary visitor with dead links).
 
 ## 0.6.1 — 2026-12-25
 **Better recognition of SSRF and injection probes, and one false match fixed.** *Why:* since v0.6.0 a match refuses the visitor at once, so a loose pattern costs more than it did. A review of the exploit patterns with sample requests found one that was too loose and several well-known probes that were missed.
