@@ -156,7 +156,9 @@ warns if the WAF rule name clashes with one of your existing rules, or if no rul
 limit, so that the next ban could not add one. The limit is read from Cloudflare if the token also has the optional permission
 `Zone → Zone → Read`; without it the page warns from 5 rules on (the Free limit, the smallest) and says that the limit is not known. It also lists the custom lists your account
 already has (name, type, items, how many rules use each) and warns if creating the plugin's list would likely hit
-the list quota, if the list you named is not an IP list, or if it is used by rules that aren't the plugin's.
+the list quota, if the list you named is not an IP list, or if it is used by rules that aren't the plugin's
+(read from the zone's own rules; for other zones only Cloudflare's count is known, which can be too low). It confirms the plugin's own rule when it is
+in place and warns if that rule is switched off or blocks nothing.
 Test Connection checks whatever is currently typed in the boxes and does **not** save it —
 click **Save** afterwards. **The `Enabled` toggle stays locked until credentials are in place** (saved, or
 a Test Connection has just succeeded), and the server refuses to save `enabled: true` unless the token,

@@ -640,8 +640,15 @@ function showSaveBanner(ok, text) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-// What the next ban would do about the WAF rule in one zone, from a Test Connection report. Each line starts with ℹ or ⚠ and a space.
+// What the next ban would do about the WAF rule in one zone, from a Test Connection report. Each line starts with ✓, ℹ or ⚠ and a space.
 function ruleLines(r, ruleName) {
+  if (r.rule_managed) {
+    const m = r.rule_managed, rule = "The plugin's rule \"" + m.name + "\" ";
+    if (!m.enabled) return ["⚠ " + rule + "is switched off in Cloudflare, so nothing on the list is blocked there. The plugin leaves it off; switch it on in Cloudflare."];
+    if (!m.blocks) return ["⚠ " + rule + "has the action " + m.action + ", which does not block anything."];
+    if (!m.uses_list) return ["⚠ " + rule + "does not have the expression the plugin gives it, so it may not block this list. The next ban puts it right."];
+    return ["✓ " + rule + "is in place: switched on, action " + m.action + ", using this IP list"];
+  }
   if (r.rule_problem) return ["⚠ The next ban would have no working rule: " + r.rule_problem + "."];
   if (r.rule_as_is) {
     return ["ℹ The existing rule \"" + r.rule_as_is.name + "\" (action " + r.rule_as_is.action + ") already blocks this list, so it is used as it is: the plugin does not rename it or " +
@@ -773,8 +780,8 @@ document.getElementById("testBtn").addEventListener("click", () => {
       if (body.lists_access) {
         const listName = document.getElementById("listName").value;
         const plural = n => n + " item" + (n === 1 ? "" : "s");
-        const names = (body.lists || []).map(l => l.name + " (" + l.kind + ", " + plural(l.items) + ", used by " + l.referenced_by + " rule" +
-          (l.referenced_by === 1 ? "" : "s") + ")").join("; ");
+        const names = (body.lists || []).map(l => l.name + " (" + l.kind + ", " + plural(l.items) + ", " +
+          (l.referenced_by ? "used by at least " + l.referenced_by + " rule" + (l.referenced_by === 1 ? "" : "s") : "no rule found that uses it in this zone") + ")").join("; ");
         lines.push("ℹ Your Cloudflare account has " + body.list_count + " custom list" + (body.list_count === 1 ? "" : "s") +
           (names ? ": " + names : "") + ". Cloudflare limits how many lists an account may have (Free plans very few).");
         if (!body.list_exists && body.list_count >= 1) {
@@ -789,7 +796,8 @@ document.getElementById("testBtn").addEventListener("click", () => {
         }
         if (body.list_exists && body.list_used_by_other_rules) {
           hasWarning = true;
-          lines.push("⚠ The list \"" + listName + "\" is used by " + body.list_referenced_by + " rule(s), not all of them this plugin's. " +
+          lines.push("⚠ The list \"" + listName + "\" is also used by rules that are not this plugin's: " +
+            ((body.list_other_rules || []).map(n => "\"" + n + "\"").join(", ") || "in another zone of this account") + ". " +
             "Blocked IPs added to it change what those rules match — if it is an ALLOW list, scanners would be let through. " +
             "Only reuse a list that is purely a block list.");
         }
@@ -992,6 +1000,8 @@ function renderZoneReports(body, box, listName, ruleName) {
     lines.push(r.waf_access ? "✓ " + z + ": can manage WAF custom rules — " + r.rule_count + " custom rule(s) already"
       : "✗ " + z + ": " + (r.waf_error || "no WAF access"));
     if (r.waf_access) ruleLines(r, ruleName).forEach(l => lines.push(l.slice(0, 2) + z + ": " + l.slice(2)));
+    if ((r.list_other_rules || []).length) lines.push("⚠ " + z + ": the list \"" + listName + "\" is also used by rules that are not this plugin's: " +
+      r.list_other_rules.map(n => "\"" + n + "\"").join(", ") + ". Blocked IPs added to it change what those rules match; if one of them allows, scanners would be let through.");
     if (r.rule_name_conflict) lines.push("⚠ " + z + ": a rule named \"" + ruleName + "\" already exists and is not this plugin's; it will not be changed and this zone would not be protected.");
   });
   const bad = lines.some(l => l.startsWith("✗"));

@@ -184,6 +184,7 @@ type CapabilityReport struct {
 	ListKind             string        `json:"list_kind,omitempty"`
 	ListReferencedBy     int           `json:"list_referenced_by"`
 	ListUsedByOtherRules bool          `json:"list_used_by_other_rules"`
+	ListOtherRules       []string      `json:"list_other_rules,omitempty"` // names of the rules in this zone that use the list and are not the plugin's
 
 	// RuleCount is how many custom rules the zone already has. How many it may have depends on the plan.
 	RuleCount int `json:"rule_count"`
@@ -195,6 +196,7 @@ type CapabilityReport struct {
 	RuleLimit        int           `json:"rule_limit,omitempty"`
 	RuleLimitReached bool          `json:"rule_limit_reached"`
 	RuleLimitUnknown bool          `json:"rule_limit_unknown"`
+	RuleManaged      *ManagedRule  `json:"rule_managed,omitempty"` // the plugin's own rule, as it is at Cloudflare now
 	RuleAsIs         *ExistingRule `json:"rule_as_is,omitempty"`   // an existing rule that does the job and is not edited
 	RuleProblem      string        `json:"rule_problem,omitempty"` // why no rule would be used or added
 
@@ -263,26 +265,14 @@ func (c *Client) TestCapabilities(ctx context.Context, listName, ruleDescription
 	case err == nil:
 		report.WAFAccess = true
 		report.RuleCount = len(rs.Rules)
-		ours := false // does this zone already have the plugin's own rule for this list?
 		for _, r := range rs.Rules {
-			isOurs := (managedRuleID != "" && r.ID == managedRuleID) || (ruleDescription != "" && r.Description == ruleDescription)
-			if isOurs && referencesList(r.Expression, listName) {
-				ours = true
-			}
 			if ruleDescription != "" && r.Description == ruleDescription && r.ID != managedRuleID && !referencesList(r.Expression, listName) {
 				report.RuleNameConflict = true
 			}
 		}
 		plan := planRule(rs.Rules, listName, ruleDescription, managedRuleID)
-		ours = ours || plan.asIs != nil
-		c.reportRule(ctx, &report, plan)
-		if report.ListExists {
-			expected := 0
-			if ours {
-				expected = 1
-			}
-			report.ListUsedByOtherRules = report.ListReferencedBy > expected
-		}
+		c.reportRule(ctx, &report, listName, plan)
+		report.countListUse(rs.Rules, listName, plan)
 	case isNotFound(err):
 		// 404 here means "this zone has no custom rules yet", not "no access" - a
 		// correctly-scoped token gets 404 on a fresh zone just as often as 200.
@@ -303,7 +293,8 @@ type ipList struct {
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
 	NumItems int    `json:"num_items"`
-	// NumReferencingFilters is how many rules/filters, in any zone of the account, reference this list.
+	// NumReferencingFilters is Cloudflare's count of the rules, in any zone of the account, that reference this list. It is not
+	// reliable: on 30 Dec 2026 it was 0 for a list that an active custom rule used. Read it as "at least", never as "unused".
 	NumReferencingFilters int `json:"num_referencing_filters"`
 }
 
@@ -317,7 +308,11 @@ type ListQuotaError struct {
 func (e *ListQuotaError) Error() string {
 	var have []string
 	for _, l := range e.Existing {
-		have = append(have, fmt.Sprintf("%s (%s, %d item(s), used by %d rule(s))", l.Name, l.Kind, l.Items, l.ReferencedBy))
+		use := "Cloudflare reports no rule using it, which can be wrong"
+		if l.ReferencedBy > 0 {
+			use = fmt.Sprintf("used by %d rule(s)", l.ReferencedBy)
+		}
+		have = append(have, fmt.Sprintf("%s (%s, %d item(s), %s)", l.Name, l.Kind, l.Items, use))
 	}
 	existing := "none listed"
 	if len(have) > 0 {
