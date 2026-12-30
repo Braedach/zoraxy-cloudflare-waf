@@ -57,7 +57,8 @@ type account struct {
 	Zones     []string `json:"zones"`
 	ListQuota int      `json:"list_quota"`
 	RuleSlots int      `json:"rule_slots"`
-	Lists     []string `json:"lists"` // lists that already exist (so a Free account can be "full")
+	ZoneRead  bool     `json:"zone_read"` // the token may read the zone's limits (the plugin does not require it)
+	Lists     []string `json:"lists"`     // lists that already exist (so a Free account can be "full")
 
 	fail  string
 	lists []*list
@@ -243,6 +244,14 @@ func (s *server) zone(w http.ResponseWriter, r *http.Request, body []byte, seg [
 	}
 	z := seg[1]
 	rs := s.rulesets[z]
+	if len(seg) == 3 && seg[2] == "entitlements" && r.Method == http.MethodGet {
+		if !a.ZoneRead {
+			reply(w, 403, nil, [2]any{9109, "Unauthorized to access requested resource"})
+			return
+		}
+		reply(w, 200, []any{map[string]any{"id": "rulesets.firewall_custom_max_rules", "allocation": map[string]any{"type": "max_count", "value": a.RuleSlots}}})
+		return
+	}
 	const entry = "phases/http_request_firewall_custom/entrypoint"
 	switch {
 	case len(seg) == 6 && strings.Join(seg[3:], "/") == entry && r.Method == http.MethodGet:
@@ -269,7 +278,7 @@ func (s *server) zone(w http.ResponseWriter, r *http.Request, body []byte, seg [
 		reply(w, 200, rs)
 	case len(seg) == 5 && seg[2] == "rulesets" && seg[4] == "rules" && r.Method == http.MethodPost && rs != nil && rs.ID == seg[3]:
 		if a.RuleSlots > 0 && len(rs.Rules) >= a.RuleSlots {
-			reply(w, 400, nil, [2]any{20120, "exceeded the maximum number of rules for this plan"})
+			reply(w, 400, nil, [2]any{50001, "exceeded the maximum number of rules"})
 			return
 		}
 		var x rule

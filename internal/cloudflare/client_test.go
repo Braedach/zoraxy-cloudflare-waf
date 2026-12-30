@@ -127,7 +127,7 @@ func TestEnsureBlockRule_AddsWithSingleRulePost_NeverResendsOtherRules(t *testin
 		"GET " + entrypoint: ok(rulesetJSON(operatorRules)),
 		"POST " + rulesPath: ok(rulesetJSON(added)),
 	})
-	id, err := c.EnsureBlockRule(context.Background(), "mylist", "managed_challenge", "Zoraxy WAF", "")
+	id, _, err := c.EnsureBlockRule(context.Background(), "mylist", "managed_challenge", "Zoraxy WAF", "")
 	if err != nil || id != "NEW1" {
 		t.Fatalf("got id=%q err=%v, want NEW1", id, err)
 	}
@@ -157,7 +157,7 @@ func TestEnsureBlockRule_ReadFailureWritesNothing(t *testing.T) {
 	for name, h := range cases {
 		t.Run(name, func(t *testing.T) {
 			c, f := newFake(t, map[string]http.HandlerFunc{"GET " + entrypoint: h})
-			id, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
+			id, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
 			if err == nil || id != "" {
 				t.Fatalf("expected an error and no id, got id=%q err=%v", id, err)
 			}
@@ -178,7 +178,7 @@ func TestEnsureBlockRule_FreshZone_CreatesEntrypointWithOnlyOurRule(t *testing.T
 		"GET /zones/zone/rulesets": ok(`[{"id":"M1","phase":"http_request_firewall_managed"},{"id":"T1","phase":"http_ratelimit"}]`),
 		"PUT " + entrypoint:        ok(created),
 	})
-	id, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
+	id, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
 	if err != nil || id != "N1" {
 		t.Fatalf("got id=%q err=%v, want N1", id, err)
 	}
@@ -196,7 +196,7 @@ func TestEnsureBlockRule_Spurious404_DoesNotOverwriteExistingRuleset(t *testing.
 		"GET " + entrypoint:        fail(404),
 		"GET /zones/zone/rulesets": ok(`[{"id":"RS1","phase":"http_request_firewall_custom","kind":"zone"}]`),
 	})
-	_, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
+	_, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
 	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("expected a refusal, got %v", err)
 	}
@@ -210,7 +210,7 @@ func TestEnsureBlockRule_404ButCannotListRulesets_WritesNothing(t *testing.T) {
 		"GET " + entrypoint:        fail(404),
 		"GET /zones/zone/rulesets": fail(500),
 	})
-	if _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", ""); err == nil {
+	if _, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", ""); err == nil {
 		t.Fatal("expected an error")
 	}
 	if w := f.writes(); len(w) != 0 {
@@ -221,7 +221,7 @@ func TestEnsureBlockRule_404ButCannotListRulesets_WritesNothing(t *testing.T) {
 func TestEnsureBlockRule_SameNameForeignRule_IsAConflict_AndUntouched(t *testing.T) {
 	rules := `[{"id":"F1","description":"Zoraxy WAF","expression":"(http.host eq \"mine.example\")","action":"skip","action_parameters":{"ruleset":"current"},"enabled":true}]`
 	c, f := newFake(t, map[string]http.HandlerFunc{"GET " + entrypoint: ok(rulesetJSON(rules))})
-	_, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
+	_, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
 	var conflict *RuleConflictError
 	if !errors.As(err, &conflict) || conflict.RuleID != "F1" {
 		t.Fatalf("expected RuleConflictError for F1, got %v", err)
@@ -235,7 +235,7 @@ func TestEnsureBlockRule_ListNamePrefixIsNotAReference(t *testing.T) {
 	// $mylist_v2 is a different list from $mylist
 	rules := `[{"id":"F1","description":"Zoraxy WAF","expression":"(ip.src in $mylist_v2)","action":"block","enabled":true}]`
 	c, f := newFake(t, map[string]http.HandlerFunc{"GET " + entrypoint: ok(rulesetJSON(rules))})
-	_, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
+	_, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "")
 	var conflict *RuleConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("expected conflict, got %v", err)
@@ -252,7 +252,7 @@ func TestEnsureBlockRule_AdoptsOwnRuleByName_PatchesOnlyIt_KeepsPausedState(t *t
 		"GET " + entrypoint:                         ok(rulesetJSON(rules)),
 		"PATCH /zones/zone/rulesets/RS1/rules/OURS": ok(rulesetJSON(rules)),
 	})
-	id, err := c.EnsureBlockRule(context.Background(), "mylist", "managed_challenge", "Zoraxy WAF", "")
+	id, _, err := c.EnsureBlockRule(context.Background(), "mylist", "managed_challenge", "Zoraxy WAF", "")
 	if err != nil || id != "OURS" {
 		t.Fatalf("got id=%q err=%v", id, err)
 	}
@@ -270,7 +270,7 @@ func TestEnsureBlockRule_AdoptsOwnRuleByName_PatchesOnlyIt_KeepsPausedState(t *t
 func TestEnsureBlockRule_ByStoredID_UpToDate_NoWrites(t *testing.T) {
 	rules := `[{"id":"OURS","description":"Zoraxy WAF","expression":"(ip.src in $mylist)","action":"block","enabled":true}]`
 	c, f := newFake(t, map[string]http.HandlerFunc{"GET " + entrypoint: ok(rulesetJSON(rules))})
-	id, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "OURS")
+	id, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "Zoraxy WAF", "OURS")
 	if err != nil || id != "OURS" || len(f.writes()) != 0 {
 		t.Fatalf("id=%q err=%v writes=%+v", id, err, f.writes())
 	}
@@ -282,7 +282,7 @@ func TestEnsureBlockRule_ByStoredID_RenameIsAPatchNotADuplicate(t *testing.T) {
 		"GET " + entrypoint:                         ok(rulesetJSON(rules)),
 		"PATCH /zones/zone/rulesets/RS1/rules/OURS": ok(rulesetJSON(rules)),
 	})
-	id, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "New name", "OURS")
+	id, _, err := c.EnsureBlockRule(context.Background(), "mylist", "block", "New name", "OURS")
 	if err != nil || id != "OURS" {
 		t.Fatalf("id=%q err=%v", id, err)
 	}

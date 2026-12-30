@@ -298,6 +298,9 @@ func (b *Blocker) stepCloudflare(ctx context.Context, now time.Time) (wait time.
 		if j.FirstResult == "error" || j.FirstResult == "skipped-list-full" {
 			a.Result = "blocked"
 		}
+		if cf.state == layerPartial { // the rest cannot be fixed by retrying: do not make it look complete
+			a.Detail += "; still not covered: " + cf.detail
+		}
 		b.record(a)
 	}
 	return 0, true

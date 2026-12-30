@@ -2,6 +2,15 @@
 
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
+## Unreleased
+**A WAF rule that is missing is no longer reported as a working block.** *Why:* after a server rebuild the WAF rule name was back at its default, so the plugin did not recognise its own rule. The zone was at its limit of custom rules, Cloudflare refused another one (error 50001) for a whole day, and every ban was still recorded as `blocked`. The bans worked only because the old rule still used the list.
+- **Fixed: a rule failure counts.** If the rule cannot be added or checked, the address still goes on the list, but the action is `error` (or `partial` if another zone, account or Zoraxy took the ban), a notice stays on top of the settings page, and the block is retried until the zone has a working rule. **Expect `error` or `partial` where such bans used to say `blocked`.** Before, a failed read of the rules was also called `blocked`; it is now retried after a minute.
+- **The rule is found again after a settings reset.** With no stored ID and no rule of the configured name, a rule whose whole expression is exactly `(ip.src in $<list>)` is used as it is. It is not renamed, its action is not changed and its ID is not stored, because the plugin cannot know that it created it. Set *WAF rule name* to its name to have it managed again. Rules with any other condition and `skip` rules are never considered; several matches, or one that is switched off or only logs, are reported and nothing is written.
+- **Test Connection warns** when no rule does the job and the zone is at its rule limit. The limit is read from Cloudflare (optional token permission `Zone → Zone → Read`); without it the page warns from 5 rules on and says the limit is not known.
+- **Skipped local addresses no longer flood the journal and the history.** *Why:* one local device made up nearly all of the plugin's log lines and pushed real bans out of `zoraxy_actions.jsonl` within a day. The first `skipped-invalid-ip` of an address is recorded at once, repeats are counted and recorded about once an hour (`N more since ...`), and at most 50 addresses are listed one by one. Counts not yet recorded are lost if the plugin stops.
+- **Saving a changed block action** now says that Cloudflare gets it at the next real block.
+- `testbench/fakecf` answers a full zone with the real error 50001 (it used 20120) and can report the zone's limit (`"zone_read": true`).
+
 ## 0.6.2 — 2026-12-28
 
 **More known exploits recognised, and two weak spots fixed.** *Why:* the paths and strings the plugin recognises are a hand-kept list, and a review against public scanner lists (CISA's exploited vulnerabilities, nuclei's templates, the OWASP Core Rule Set) found whole kinds of well-known probes missing. Of the 557 exploited vulnerabilities that nuclei can test over HTTP, the plugin recognised a request for 77 before this change and 123 after it.

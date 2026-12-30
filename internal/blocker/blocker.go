@@ -70,6 +70,8 @@ type Blocker struct {
 	mu      sync.Mutex
 	seen    map[string]time.Time // ip -> last actioned time, for dedup
 	history []Action             // ring buffer, newest last
+	skips   map[string]*skipped  // addresses that can never be blocked, seen lately (see skips.go)
+	rules   map[string]RuleState // zones whose WAF rule needs the operator's attention (see rulestate.go)
 
 	// cfMu serialises the live Cloudflare section (ensure list -> ensure rule -> add IP) between the queue's worker and expiry;
 	// without it two first-ever blocks could both create the WAF rule. zxMu does the same for Zoraxy's blacklist. They are
@@ -87,6 +89,8 @@ func New(deps Deps, checker *ipfilter.Checker) *Blocker {
 		deps:    deps,
 		checker: checker,
 		seen:    make(map[string]time.Time),
+		skips:   make(map[string]*skipped),
+		rules:   make(map[string]RuleState),
 		queue:   loadCFQueue(deps.PendingFile),
 	}
 	if deps.History != nil {
@@ -149,6 +153,7 @@ const (
 type layerResult struct {
 	state  layerState
 	detail string
+	retry  bool // Cloudflare layer: try this target again later even though the state alone would not ask for it
 }
 
 // dryRunTargets names the list(s) a dry run would have added to.
@@ -188,9 +193,7 @@ func (b *Blocker) Submit(ctx context.Context, c Candidate) {
 
 	ip, ok := b.checker.IsValidBlockCandidate(c.IP)
 	if !ok {
-		action.Result = "skipped-invalid-ip"
-		action.Detail = "not a public, non-Cloudflare address"
-		b.record(action)
+		b.skipInvalid(action)
 		return
 	}
 	normalizedIP := ip.String()
