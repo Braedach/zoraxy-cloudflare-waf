@@ -2,6 +2,14 @@
 
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
+## Unreleased (release candidate)
+
+**More scanner file names recognised, and a clearer settings page.** *Why:* the September and October 2026 Zoraxy logs (about 46,500 outside requests) showed probes for files that nothing recognised.
+- **New names, in the existing families (no new switch, nothing to migrate):** `docker-compose*.yml`, `Dockerfile`, `serverless.yml`, `terraform.tfvars`, `rclone.conf` and `/config/aws.*` (app-config); `secrets.json/yml`, `credentials.ini/js`, `key.pem`, `server.key`, `master.key`, `gcp-key.json`, `firebase-adminsdk*.json`, `sa.json` (credential-file); `.git-credentials`, `.gitconfig`, `.gitmodules` (vcs); `.bashrc`, `.terraform.lock.hcl` (credential-dotfile); `.codex/`, `.windsurf/`, `claude_desktop_config.json` (agent-config); `wp-content/debug.log`, `laravel.log`, `/_environment`, `/_debugbar/` (panel-and-debug); an Exchange export-tool page and Jira `pom.properties` probes (edge-and-server-exploits). All at the site root, so a git forge showing a repository is not affected.
+- **Checked on the two logs:** every new match was an outside address, none from the local network, and every one of the 163 addresses was already banned by an older rule. The new names only bring the ban earlier.
+- **Left out on purpose** because real applications serve them: `config.json`, `config.js`, `env.js`, `settings.json`, `appsettings.json` (Blazor), `/graphql`, a bare `/credentials`.
+- **Settings page:** *Scanner path detection* shows five groups (secrets and credentials; source code, developer and CI tooling; diagnostics and admin pages; known exploit paths; attack strings), one tick each, with the individual families under *Fine-tune*. Saved settings are unchanged.
+
 ## 0.6.2 — 2026-12-28
 
 **More known exploits recognised, and two weak spots fixed.** *Why:* the paths and strings the plugin recognises are a hand-kept list, and a review against public scanner lists (CISA's exploited vulnerabilities, nuclei's templates, the OWASP Core Rule Set) found whole kinds of well-known probes missing. Of the 557 exploited vulnerabilities that nuclei can test over HTTP, the plugin recognised a request for 77 before this change and 123 after it.
