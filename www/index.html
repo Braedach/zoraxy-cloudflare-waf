@@ -20,9 +20,11 @@
   .row label { margin: 0; }
   .probe-group { margin: 0.9rem 0 0.4rem; padding-top: 0.5rem; border-top: 1px solid #eee; }
   .probe-group:first-child { border-top: none; padding-top: 0; }
-  .probe-group-head { display: flex; align-items: baseline; gap: 0.75rem; }
-  .probe-group-head a { font-size: 0.8rem; color: #f38020; }
-  .probe-group .row { margin: 0.35rem 0 0.35rem 0.5rem; align-items: flex-start; }
+  .probe-group-head { margin: 0.2rem 0; }
+  .probe-help { margin-left: 1.6rem; }
+  .probe-group details { margin: 0.3rem 0 0 1.6rem; }
+  .probe-group summary { cursor: pointer; }
+  .probe-group details .row { margin: 0.35rem 0 0.35rem 0.5rem; align-items: flex-start; }
   button { margin-top: 1rem; padding: 0.5rem 1rem; border: 0; border-radius: 4px; background: #f38020; color: white; cursor: pointer; }
   button:hover { background: #d9701c; }
   button:disabled { background: #ccc; cursor: not-allowed; }
@@ -217,7 +219,7 @@
 
   <fieldset id="probeFieldset">
     <legend>Scanner path detection (takes effect on save, no restart)</legend>
-    <div class="limits" style="margin-bottom:0.5rem">Paths are grouped by what the visitor is after. Each ticked family below bans a client that asks for one of its paths, <strong>whatever the response status</strong>.
+    <div class="limits" style="margin-bottom:0.5rem">Paths are grouped by what the visitor is after; open <em>Fine-tune</em> under a group to switch single path families. A ticked group bans a client that asks for one of its paths, <strong>whatever the response status</strong>.
       Untick a family only if an application you run behind the proxy legitimately serves those paths: its visitors would otherwise be banned.
       These switches change <strong>this plugin only</strong> — a Cloudflare edge rule that also blocks the same paths (for example your WAF rule for known probe paths)
       has to be changed separately.</div>
@@ -496,22 +498,27 @@ function renderProbeCats(disabled) {
     if (!cats.length) return;
     const wrap = document.createElement("div");
     wrap.className = "probe-group";
+    // One switch per group. It sets every family in the group; the families themselves are under "Fine-tune" and are what is saved.
     const head = document.createElement("div");
-    head.className = "probe-group-head";
+    head.className = "row probe-group-head";
+    const gcb = document.createElement("input");
+    gcb.type = "checkbox";
+    gcb.id = "probegroup_" + g.id;
+    const glab = document.createElement("label");
+    glab.htmlFor = gcb.id;
     const title = document.createElement("strong");
     title.textContent = g.title;
-    const count = document.createElement("span");
-    count.className = "limits probe-count";
-    const allOn = document.createElement("a");
-    allOn.href = "#"; allOn.textContent = "all on";
-    const allOff = document.createElement("a");
-    allOff.href = "#"; allOff.textContent = "all off";
-    head.append(title, count, allOn, allOff);
+    glab.appendChild(title);
+    head.append(gcb, glab);
     wrap.appendChild(head);
     const help = document.createElement("div");
-    help.className = "limits";
+    help.className = "limits probe-help";
     help.textContent = g.help;
     wrap.appendChild(help);
+    const det = document.createElement("details");
+    const sum = document.createElement("summary");
+    sum.className = "limits";
+    det.appendChild(sum);
     const boxes = [];
     cats.forEach(c => {
       const row = document.createElement("div");
@@ -527,26 +534,32 @@ function renderProbeCats(disabled) {
       name.textContent = c.text;
       const ex = document.createElement("span");
       ex.className = "limits";
-      ex.textContent = " — " + c.ex;
+      ex.textContent = " \u2014 " + c.ex;
       lab.append(name, ex);
-      row.appendChild(cb);
-      row.appendChild(lab);
-      wrap.appendChild(row);
+      row.append(cb, lab);
+      det.appendChild(row);
       boxes.push(cb);
     });
-    const refresh = () => { count.textContent = "(" + boxes.filter(b => b.checked).length + " of " + boxes.length + " on)"; };
-    const setAll = v => e => { e.preventDefault(); boxes.forEach(b => { b.checked = v; }); refresh(); updateProbeWarning(); };
-    allOn.addEventListener("click", setAll(true));
-    allOff.addEventListener("click", setAll(false));
+    const refresh = () => {
+      const n = boxes.filter(b => b.checked).length;
+      gcb.checked = n === boxes.length;
+      gcb.indeterminate = n > 0 && n < boxes.length;
+      sum.textContent = (cats.length === 1 ? "Show the path list" : "Fine-tune: " + cats.length + " path families") +
+        (n === boxes.length ? "" : " (" + n + " of " + boxes.length + " on)");
+    };
+    gcb.addEventListener("change", () => { boxes.forEach(b => { b.checked = gcb.checked; }); refresh(); updateProbeWarning(); });
     boxes.forEach(b => b.addEventListener("change", () => { refresh(); updateProbeWarning(); }));
     refresh();
+    // A group with a family switched off opens by itself, so a reduced setting is never hidden.
+    if (boxes.some(b => !b.checked)) det.open = true;
+    wrap.appendChild(det);
     box.appendChild(wrap);
   });
   updateProbeWarning();
 }
 
 function currentProbeDisabled() {
-  return Array.from(document.querySelectorAll("#probeCats input[type=checkbox]")).filter(cb => !cb.checked).map(cb => cb.dataset.probe);
+  return Array.from(document.querySelectorAll("#probeCats input[data-probe]")).filter(cb => !cb.checked).map(cb => cb.dataset.probe);
 }
 
 function updateProbeWarning() {
