@@ -644,7 +644,7 @@ function showSaveBanner(ok, text) {
 function ruleLines(r, ruleName) {
   if (r.rule_managed) {
     const m = r.rule_managed, rule = "The plugin's rule \"" + m.name + "\" ";
-    if (!m.enabled) return ["⚠ " + rule + "is switched off in Cloudflare, so nothing on the list is blocked there. The plugin leaves it off; switch it on in Cloudflare."];
+    if (!m.enabled) return ["⚠ " + rule + "is switched off in Cloudflare, so nothing on the list is blocked there. The plugin leaves it off and reports bans there as error or partial; switch it on in Cloudflare."];
     if (!m.blocks) return ["⚠ " + rule + "has the action " + m.action + ", which does not block anything."];
     if (!m.uses_list) return ["⚠ " + rule + "does not have the expression the plugin gives it, so it may not block this list. The next ban puts it right."];
     return ["✓ " + rule + "is in place: switched on, action " + m.action + ", using this IP list"];

@@ -169,6 +169,9 @@ func (b *Blocker) blockAtTarget(ctx context.Context, ip string, c Candidate, t T
 			}
 		}
 		newRuleID, asIs, err := zc.EnsureBlockRule(ctx, t.IPListName, t.BlockAction, t.RuleName, t.GetRuleID(zone))
+		if newRuleID != "" && newRuleID != t.GetRuleID(zone) {
+			t.SetRuleID(zone, newRuleID) // also when the rule is ours but switched off
+		}
 		if err != nil {
 			fail(err.Error())
 			// A rule of someone else with our name (a conflict) stays as it is until the operator acts. Anything else may work
@@ -181,9 +184,6 @@ func (b *Blocker) blockAtTarget(ctx context.Context, ip string, c Candidate, t T
 		}
 		ensured++
 		b.setRuleState(t, zone, "", asIs)
-		if newRuleID != t.GetRuleID(zone) {
-			t.SetRuleID(zone, newRuleID)
-		}
 	}
 	problem := strings.Join(problems, "; ")
 	if ensured == 0 && !retry {
