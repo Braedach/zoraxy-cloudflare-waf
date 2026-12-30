@@ -147,6 +147,11 @@ func main() {
 	blk := blocker.New(deps, checker)
 	go blk.RunCloudflare(context.Background())
 	go pruneExpiredForever(blk)
+	go func() {
+		for range time.Tick(5 * time.Minute) {
+			blk.FlushSkipped(time.Now())
+		}
+	}()
 
 	tailer := startLogTailer(cfgStore, blk)
 	applyProbeSettings(tailer, cfgStore.get())
@@ -292,7 +297,10 @@ func registerUI(cfgStore *configStore, blk *blocker.Blocker, newZoraxyClient fun
 			BuildLabel    string           `json:"build_label,omitempty"`
 			InlineAsked   int64            `json:"inline_asked"`
 			InlineRefused int64            `json:"inline_refused"`
-		}{Config: redactedConfig(cfgStore.get()), History: blk.History(), BuildLabel: buildLabel, InlineAsked: asked, InlineRefused: refused})
+
+			RuleStates []blocker.RuleState `json:"rule_states,omitempty"` // zones whose WAF rule needs attention
+		}{Config: redactedConfig(cfgStore.get()), History: blk.History(), BuildLabel: buildLabel, InlineAsked: asked, InlineRefused: refused,
+			RuleStates: blk.RuleStates()})
 	}, nil)
 
 	uiRouter.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
@@ -446,8 +454,9 @@ func registerUI(cfgStore *configStore, blk *blocker.Blocker, newZoraxyClient fun
 			ruleName = current.RuleDescription
 		}
 		report := client.TestCapabilities(r.Context(), listName, ruleName, current.ManagedRuleID)
-		log.Printf("test connection: token_valid=%v lists_access=%v waf_access=%v list_exists=%v rules=%d rule_name_conflict=%v",
-			report.TokenValid, report.ListsAccess, report.WAFAccess, report.ListExists, report.RuleCount, report.RuleNameConflict)
+		log.Printf("test connection: token_valid=%v lists_access=%v waf_access=%v list_exists=%v rules=%d rule_name_conflict=%v rule_missing=%v rule_limit_reached=%v",
+			report.TokenValid, report.ListsAccess, report.WAFAccess, report.ListExists, report.RuleCount, report.RuleNameConflict,
+			report.RuleMissing, report.RuleLimitReached)
 		writeJSON(w, report)
 	}, nil)
 
@@ -521,8 +530,9 @@ func registerUI(cfgStore *configStore, blk *blocker.Blocker, newZoraxyClient fun
 		var reports []zoneReport
 		for _, z := range zones {
 			report := cloudflare.New(in.AccountID, z, token).TestCapabilities(r.Context(), listName, ruleName, known[z])
-			log.Printf("test connection (tab %d, zone %s): token_valid=%v lists_access=%v waf_access=%v list_exists=%v rules=%d rule_name_conflict=%v",
-				in.Index, z[:min(8, len(z))], report.TokenValid, report.ListsAccess, report.WAFAccess, report.ListExists, report.RuleCount, report.RuleNameConflict)
+			log.Printf("test connection (tab %d, zone %s): token_valid=%v lists_access=%v waf_access=%v list_exists=%v rules=%d rule_name_conflict=%v rule_missing=%v rule_limit_reached=%v",
+				in.Index, z[:min(8, len(z))], report.TokenValid, report.ListsAccess, report.WAFAccess, report.ListExists, report.RuleCount, report.RuleNameConflict,
+				report.RuleMissing, report.RuleLimitReached)
 			reports = append(reports, zoneReport{ZoneID: z, Report: report})
 		}
 		writeJSON(w, struct {

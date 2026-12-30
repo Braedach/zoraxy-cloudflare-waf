@@ -201,3 +201,17 @@ func TestSettingsPage_StaticTextDoesNotCallItselfAReleaseCandidate(t *testing.T)
 		t.Errorf("the settings page contains the fixed text \"(release candidate)\"; that must come only from the build label")
 	}
 }
+
+// Every field the page needs to warn about the WAF rule is read by it, and a changed block action is said not to be live yet.
+func TestSettingsPage_WarnsAboutTheRuleAndTheBlockAction(t *testing.T) {
+	page, err := wwwFS.ReadFile("www/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"r.rule_problem", "r.rule_as_is", "r.rule_missing", "r.rule_limit_reached", "r.rule_limit_unknown", "data.rule_states",
+		"The new block action is not at Cloudflare yet"} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("settings page no longer contains %q", want)
+		}
+	}
+}

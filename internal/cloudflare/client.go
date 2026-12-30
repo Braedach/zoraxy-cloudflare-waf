@@ -185,8 +185,18 @@ type CapabilityReport struct {
 	ListReferencedBy     int           `json:"list_referenced_by"`
 	ListUsedByOtherRules bool          `json:"list_used_by_other_rules"`
 
-	// RuleCount is how many custom rules the zone already has (Free plans allow 5 in total).
+	// RuleCount is how many custom rules the zone already has. How many it may have depends on the plan.
 	RuleCount int `json:"rule_count"`
+
+	// What the next ban would do about the WAF rule. RuleMissing: none of the zone's rules does the job, so one would be added.
+	// The limit is looked up only when that matters (rule missing and the zone possibly full): RuleLimit is 0 when it was not
+	// looked up, and RuleLimitUnknown says that Cloudflare would not tell (the token has no Zone > Zone > Read).
+	RuleMissing      bool          `json:"rule_missing"`
+	RuleLimit        int           `json:"rule_limit,omitempty"`
+	RuleLimitReached bool          `json:"rule_limit_reached"`
+	RuleLimitUnknown bool          `json:"rule_limit_unknown"`
+	RuleAsIs         *ExistingRule `json:"rule_as_is,omitempty"`   // an existing rule that does the job and is not edited
+	RuleProblem      string        `json:"rule_problem,omitempty"` // why no rule would be used or added
 
 	// RuleNameConflict is true when a rule with exactly the configured WAF rule name already exists and is
 	// not this plugin's rule. The plugin will refuse to touch it (see RuleConflictError), so the operator
@@ -263,6 +273,9 @@ func (c *Client) TestCapabilities(ctx context.Context, listName, ruleDescription
 				report.RuleNameConflict = true
 			}
 		}
+		plan := planRule(rs.Rules, listName, ruleDescription, managedRuleID)
+		ours = ours || plan.asIs != nil
+		c.reportRule(ctx, &report, plan)
 		if report.ListExists {
 			expected := 0
 			if ours {
@@ -274,6 +287,7 @@ func (c *Client) TestCapabilities(ctx context.Context, listName, ruleDescription
 		// 404 here means "this zone has no custom rules yet", not "no access" - a
 		// correctly-scoped token gets 404 on a fresh zone just as often as 200.
 		report.WAFAccess = true
+		report.RuleMissing = true
 		report.ListUsedByOtherRules = report.ListExists && report.ListReferencedBy > 0
 	case errors.As(err, &apiErr):
 		report.WAFError = fmt.Sprintf("HTTP %d - check the token has Zone > WAF > Edit for this zone", apiErr.Status)
@@ -524,47 +538,38 @@ func referencesList(expression, listName string) bool {
 //   - Our own rule is recognised by the stored ID first. Without an ID we adopt a rule with the same
 //     description only if its expression already references our list; otherwise it is someone else's
 //     rule and we return a RuleConflictError instead of overwriting it.
-func (c *Client) EnsureBlockRule(ctx context.Context, listName, action, description, existingRuleID string) (string, error) {
+//   - Failing both, one enabled rule whose whole expression is exactly ours is used as it stands. We cannot
+//     know that we created it, so it is not edited and its ID is not stored (a stored ID would make it ours to
+//     edit on the next call): it is returned as the second result and the first is existingRuleID, unchanged.
+func (c *Client) EnsureBlockRule(ctx context.Context, listName, action, description, existingRuleID string) (string, *ExistingRule, error) {
 	url := fmt.Sprintf("%s/zones/%s/rulesets/phases/%s/entrypoint", c.base(), c.ZoneID, firewallCustomPhase)
-	expression := fmt.Sprintf("(ip.src in $%s)", listName)
+	expression := blockExpression(listName)
 
 	var rs ruleset
 	if err := c.do(ctx, http.MethodGet, url, nil, &rs); err != nil {
 		if !isNotFound(err) {
-			return "", fmt.Errorf("reading the zone's custom rules (not writing anything): %w", err)
+			return "", nil, fmt.Errorf("reading the zone's custom rules (not writing anything): %w", err)
 		}
-		return c.createFirstRule(ctx, url, expression, action, description)
+		id, err := c.createFirstRule(ctx, url, expression, action, description)
+		return id, nil, err
 	}
 
-	var match *rule
-	if existingRuleID != "" {
-		for i := range rs.Rules {
-			if rs.Rules[i].ID == existingRuleID {
-				match = &rs.Rules[i]
-				break
-			}
-		}
+	plan := planRule(rs.Rules, listName, description, existingRuleID)
+	switch {
+	case plan.err != nil:
+		return "", nil, plan.err
+	case plan.asIs != nil:
+		return existingRuleID, &ExistingRule{ID: plan.asIs.ID, Name: plan.asIs.Description, Action: plan.asIs.Action}, nil
+	case plan.missing():
+		id, err := c.addRule(ctx, rs, expression, action, description)
+		return id, nil, err
 	}
-	if match == nil {
-		for i := range rs.Rules {
-			if rs.Rules[i].Description != description {
-				continue
-			}
-			if !referencesList(rs.Rules[i].Expression, listName) {
-				return "", &RuleConflictError{Description: description, RuleID: rs.Rules[i].ID, ListName: listName}
-			}
-			match = &rs.Rules[i]
-			break
-		}
-	}
-
-	if match == nil {
-		return c.addRule(ctx, rs, expression, action, description)
-	}
+	match := plan.managed
 	if match.Expression == expression && match.Action == action && match.Description == description {
-		return match.ID, nil // already correct, nothing to do
+		return match.ID, nil, nil // already correct, nothing to do
 	}
-	return c.patchRule(ctx, rs.ID, *match, expression, action, description)
+	id, err := c.patchRule(ctx, rs.ID, *match, expression, action, description)
+	return id, nil, err
 }
 
 // createFirstRule handles a 404 on the phase entrypoint. Before writing anything it lists the zone's
@@ -601,6 +606,9 @@ func (c *Client) addRule(ctx context.Context, before ruleset, expression, action
 	body.Enabled = &enabled
 	var after ruleset
 	if err := c.do(ctx, http.MethodPost, url, body, &after); err != nil {
+		if isRuleQuota(err) {
+			return "", &RuleQuotaError{Description: description, Existing: len(before.Rules), Err: err}
+		}
 		return "", fmt.Errorf("adding rule: %w", err)
 	}
 	known := map[string]bool{}

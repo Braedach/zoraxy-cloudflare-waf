@@ -44,6 +44,15 @@ configured by hand, and the code is written so that it can't:
   only if that rule already references the plugin's list; a same-named rule that doesn't is treated as yours,
   left untouched, and blocks are reported as `error` in the action log. **Test Connection warns you about such
   a clash in advance.**
+- **After a settings reset the existing rule is used, not edited.** With neither the ID nor the name to go by, the plugin looks for a
+  rule whose *whole* expression is exactly `(ip.src in $<list>)`. If there is one, switched on, with an action that acts against the
+  visitor, it already does the job: the plugin uses it as it is and does not rename it, change its action or store its ID, because it
+  cannot know that it created it. The settings page and Test Connection name the rule; set **WAF rule name** to exactly that name to let
+  the plugin manage it. A rule with any other condition, or a `skip` rule, is never considered. If there are several such rules, or the
+  only one is switched off or only logs, the plugin neither edits nor adds anything and reports it.
+- **A rule that cannot be made is never reported as a block.** If the rule cannot be added or checked (zone at its rule limit, a failed
+  read, ...), the address still goes on the list, the action is `error` (or `partial` if another zone, account or Zoraxy took it), the
+  settings page shows a notice on top, and the block is retried in the background until the zone has a working rule.
 
 **A separate, easily-missed limit: how many *lists* an account may have.** This is not the same as the 5 custom
 *rules* above. Cloudflare's quota for custom lists depends on your plan and is small on Free (check **Manage Account →
@@ -142,8 +151,10 @@ else — it checks the token is valid and that both scopes actually work (a live
 ## Test Connection and the safety switches
 
 check: it does not create or modify anything), and reports exactly which one is missing if
-either fails. It also reports how many custom rules the zone already has (Free plans allow 5 in total) and
-warns if the WAF rule name clashes with one of your existing rules. It also lists the custom lists your account
+either fails. It also reports how many custom rules the zone already has and
+warns if the WAF rule name clashes with one of your existing rules, or if no rule does the plugin's job yet and the zone is at its rule
+limit, so that the next ban could not add one. The limit is read from Cloudflare if the token also has the optional permission
+`Zone → Zone → Read`; without it the page warns from 5 rules on (the Free limit, the smallest) and says that the limit is not known. It also lists the custom lists your account
 already has (name, type, items, how many rules use each) and warns if creating the plugin's list would likely hit
 the list quota, if the list you named is not an IP list, or if it is used by rules that aren't the plugin's.
 Test Connection checks whatever is currently typed in the boxes and does **not** save it —
@@ -210,6 +221,10 @@ Two different settings, easy to mix up:
   `logtail: alive` heartbeat every 30 minutes with lines-read / candidates-raised counters and, while live (not in dry run, expiry above 0), an `expiry:` line every hour. An address already actioned is
   skipped (`skipped-duplicate`) until the **re-block cooldown** (default 24 hours, a setting) passes; that is separate from block expiry (default 14 days).
 
+  An address that can never be blocked (private, loopback or Cloudflare's own) is recorded as `skipped-invalid-ip` the first time;
+  repeats are counted and recorded about once an hour as `N more since ...`, so a local device that keeps probing stays visible without
+  pushing the real bans out of the history. At most 50 such addresses are listed one by one, the rest together as `other addresses`.
+
 ## Block action
 
 The single managed WAF rule (`ip.src in $<list>`) uses the action chosen in the UI's **Block action**
@@ -225,7 +240,8 @@ dropdown; the server rejects anything else:
 
 `skip` is deliberately not offered (it's an allow-list action and needs parameters this plugin doesn't
 send). Changing the action updates the existing rule in place, but only at the next real block — saving the
-setting doesn't call Cloudflare.
+setting doesn't call Cloudflare, and the page says so when you save. A rule the plugin only uses as it is (see
+[Cloudflare limits](#cloudflare-limits-and-how-this-plugin-manages-them)) keeps its own action.
 
 ## Automatic expiry
 
