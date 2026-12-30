@@ -2,7 +2,7 @@
 
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
-## Unreleased (release candidate)
+## Unreleased: scanner file names and settings layout
 
 **More scanner file names recognised, and a clearer settings page.** *Why:* the September and October 2026 Zoraxy logs (about 46,500 outside requests) showed probes for files that nothing recognised.
 - **New names, in the existing families (no new switch, nothing to migrate):** `docker-compose*.yml`, `Dockerfile`, `serverless.yml`, `terraform.tfvars`, `rclone.conf` and `/config/aws.*` (app-config); `secrets.json/yml`, `credentials.ini/js`, `key.pem`, `server.key`, `master.key`, `gcp-key.json`, `firebase-adminsdk*.json`, `sa.json` (credential-file); `.git-credentials`, `.gitconfig`, `.gitmodules` (vcs); `.bashrc`, `.terraform.lock.hcl` (credential-dotfile); `.codex/`, `.windsurf/`, `claude_desktop_config.json` (agent-config); `wp-content/debug.log`, `laravel.log`, `/_environment`, `/_debugbar/` (panel-and-debug); an Exchange export-tool page and Jira `pom.properties` probes (edge-and-server-exploits). All at the site root, so a git forge showing a repository is not affected.
