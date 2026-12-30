@@ -208,7 +208,7 @@ func TestSettingsPage_WarnsAboutTheRuleAndTheBlockAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"r.rule_problem", "r.rule_as_is", "r.rule_missing", "r.rule_limit_reached", "r.rule_limit_unknown", "data.rule_states",
+	for _, want := range []string{"r.rule_problem", "r.rule_managed", "body.list_other_rules", "r.list_other_rules", "r.rule_as_is", "r.rule_missing", "r.rule_limit_reached", "r.rule_limit_unknown", "data.rule_states",
 		"The new block action is not at Cloudflare yet"} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("settings page no longer contains %q", want)

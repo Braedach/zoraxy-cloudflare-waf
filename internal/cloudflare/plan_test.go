@@ -157,3 +157,36 @@ func TestTestCapabilities_SaysWhatTheNextBanWouldDoAboutTheRule(t *testing.T) {
 		}
 	})
 }
+
+// Cloudflare reported "used by 0 rules" for a list that an active rule used, so its count alone must never decide anything.
+func TestTestCapabilities_ReadsTheRulesItself_WhenCloudflareCountsZero(t *testing.T) {
+	const own = `{"id":"OURS","description":"Zoraxy WAF","expression":"(ip.src in $mylist)","action":"block","enabled":true}`
+	const allow = `{"id":"AL","description":"Let my friends in","expression":"(ip.src in $mylist and http.host eq \"a.example\")","action":"skip","enabled":true}`
+	run := func(rules string) CapabilityReport {
+		c, _ := newFake(t, map[string]http.HandlerFunc{
+			"GET /user/tokens/verify":        ok(`{}`),
+			"GET /accounts/acct/rules/lists": ok(`[{"id":"L1","name":"mylist","kind":"ip","num_items":81,"num_referencing_filters":0}]`),
+			"GET " + entrypoint:              ok(rulesetJSON(`[` + rules + `]`)),
+		})
+		return c.TestCapabilities(context.Background(), "mylist", "Zoraxy WAF", "OURS")
+	}
+	r := run(own)
+	if r.RuleManaged == nil || *r.RuleManaged != (ManagedRule{Name: "Zoraxy WAF", Action: "block", Enabled: true, Blocks: true, UsesList: true}) {
+		t.Errorf("a working rule must be confirmed: %+v", r.RuleManaged)
+	}
+	if r.ListReferencedBy != 1 || r.Lists[0].ReferencedBy != 1 || r.ListUsedByOtherRules || r.RuleMissing {
+		t.Errorf("our own rule uses the list, and nothing else does: %+v", r)
+	}
+	if r := run(own + "," + allow); !r.ListUsedByOtherRules || len(r.ListOtherRules) != 1 || r.ListOtherRules[0] != "Let my friends in" || r.ListReferencedBy != 2 {
+		t.Errorf("another rule on the list must be named: %+v", r)
+	}
+	if m := run(strings.Replace(own, `"enabled":true`, `"enabled":false`, 1)).RuleManaged; m == nil || m.Enabled {
+		t.Errorf("a switched-off rule must not look fine: %+v", m)
+	}
+	if m := run(strings.Replace(own, `"block"`, `"log"`, 1)).RuleManaged; m == nil || m.Blocks {
+		t.Errorf("a rule that only logs must not look fine: %+v", m)
+	}
+	if m := run(strings.Replace(own, "$mylist)", "$other)", 1)).RuleManaged; m == nil || m.UsesList {
+		t.Errorf("a rule on another list must not look fine: %+v", m)
+	}
+}

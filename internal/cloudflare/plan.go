@@ -21,6 +21,15 @@ type ExistingRule struct {
 	Action string `json:"action"`
 }
 
+// ManagedRule is the plugin's own rule as Cloudflare has it now.
+type ManagedRule struct {
+	Name     string `json:"name"`
+	Action   string `json:"action"`
+	Enabled  bool   `json:"enabled"`
+	Blocks   bool   `json:"blocks"`    // the action acts against the visitor ("log" does not)
+	UsesList bool   `json:"uses_list"` // its expression is exactly the plugin's; if not, the next ban puts it right
+}
+
 // RuleNotUsableError means the zone has a rule for exactly the plugin's list which the plugin neither uses nor duplicates, because
 // what to do with it is the operator's decision.
 type RuleNotUsableError struct {
@@ -151,9 +160,13 @@ func (c *Client) customRuleLimit(ctx context.Context) (int, error) {
 }
 
 // reportRule fills in what the next ban would do about the WAF rule in this zone.
-func (c *Client) reportRule(ctx context.Context, report *CapabilityReport, plan rulePlan) {
+func (c *Client) reportRule(ctx context.Context, report *CapabilityReport, listName string, plan rulePlan) {
 	var conflict *RuleConflictError
 	switch {
+	case plan.managed != nil:
+		m := plan.managed
+		report.RuleManaged = &ManagedRule{Name: m.Description, Action: m.Action, Enabled: m.Enabled == nil || *m.Enabled,
+			Blocks: blockingActions[m.Action], UsesList: m.Expression == blockExpression(listName)}
 	case plan.asIs != nil:
 		report.RuleAsIs = &ExistingRule{ID: plan.asIs.ID, Name: plan.asIs.Description, Action: plan.asIs.Action}
 	case errors.As(plan.err, &conflict): // reported as RuleNameConflict
@@ -171,4 +184,40 @@ func (c *Client) reportRule(ctx context.Context, report *CapabilityReport, plan 
 			report.RuleLimitReached = report.RuleCount >= limit
 		}
 	}
+}
+
+// countListUse works out from the zone's own rules which of them use each list. Cloudflare's own count can be 0 for a list that is in
+// use, so it can only add to what is seen here (rules in other zones), never take away from it.
+func (report *CapabilityReport) countListUse(rules []rule, listName string, plan rulePlan) {
+	for i := range report.Lists {
+		seen := 0
+		for _, r := range rules {
+			if referencesList(r.Expression, report.Lists[i].Name) {
+				seen++
+			}
+		}
+		report.Lists[i].ReferencedBy = max(report.Lists[i].ReferencedBy, seen)
+		if report.Lists[i].Name == listName {
+			report.ListReferencedBy = report.Lists[i].ReferencedBy
+		}
+	}
+	if !report.ListExists {
+		return
+	}
+	ours := plan.managed
+	if ours == nil {
+		ours = plan.asIs
+	}
+	expected := 0
+	for i := range rules {
+		if !referencesList(rules[i].Expression, listName) {
+			continue
+		}
+		if ours != nil && rules[i].ID == ours.ID {
+			expected = 1
+			continue
+		}
+		report.ListOtherRules = append(report.ListOtherRules, rules[i].Description)
+	}
+	report.ListUsedByOtherRules = len(report.ListOtherRules) > 0 || report.ListReferencedBy > expected
 }
