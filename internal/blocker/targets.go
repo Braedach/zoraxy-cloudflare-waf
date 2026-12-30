@@ -78,8 +78,9 @@ func (b *Blocker) blockAtCloudflare(ctx context.Context, ip string, c Candidate,
 		tctx, cancel := context.WithTimeout(ctx, targetTimeout)
 		defer cancel()
 		r := b.blockAtTarget(tctx, ip, c, t)
-		// Not layerPartial: there the address is on the list and only a zone's rule is missing, which a retry cannot fix.
-		if r.state == layerFailed || r.state == layerListFull {
+		// layerPartial is retried only if a zone's rule failed for a reason that can pass (r.retry), not when somebody else's rule
+		// is in the way.
+		if r.state == layerFailed || r.state == layerListFull || r.retry {
 			failed = append(failed, targetKey(t))
 		}
 		return r
@@ -148,43 +149,46 @@ func (b *Blocker) blockAtTarget(ctx context.Context, ip string, c Candidate, t T
 		return layerResult{state: layerListFull, detail: fmt.Sprintf("list %s has %d/%d items", t.IPListName, count, max)}
 	}
 
-	var conflicts []string
-	ensured := 0
+	// A zone without a rule on the list is not protected, whatever is on the list, so every failure here is part of the result.
+	var problems []string
+	ensured, retry := 0, false
 	for _, zone := range t.Zones {
+		fail := func(msg string) {
+			b.setRuleState(t, zone, msg, nil)
+			if len(t.Zones) > 1 {
+				msg = "zone " + shortZone(zone) + ": " + msg
+			}
+			problems = append(problems, msg)
+		}
 		zc := client
 		if zone != t.Zones[0] {
 			var ok bool
 			if zc, ok = t.NewClient(zone); !ok {
-				conflicts = append(conflicts, "zone "+shortZone(zone)+": cloudflare credentials not configured")
+				fail("cloudflare credentials not configured")
 				continue
 			}
 		}
-		newRuleID, err := zc.EnsureBlockRule(ctx, t.IPListName, t.BlockAction, t.RuleName, t.GetRuleID(zone))
+		newRuleID, asIs, err := zc.EnsureBlockRule(ctx, t.IPListName, t.BlockAction, t.RuleName, t.GetRuleID(zone))
 		if err != nil {
+			fail(err.Error())
+			// A rule of someone else with our name (a conflict) stays as it is until the operator acts. Anything else may work
+			// later: the address goes on the list now, so that it is blocked as soon as the zone has a rule.
 			var conflict *cloudflare.RuleConflictError
-			if errors.As(err, &conflict) {
-				// Someone else's rule has our name. We won't touch it, and adding IPs to a list nothing references would only
-				// look like protection - report it loudly instead.
-				msg := err.Error()
-				if len(t.Zones) > 1 {
-					msg = "zone " + shortZone(zone) + ": " + msg
-				}
-				conflicts = append(conflicts, msg)
-				continue
+			if !errors.As(err, &conflict) {
+				retry = true
 			}
-			// Non-fatal: the list membership below still protects, just via whatever rule (if any) already references this
-			// list. Surface it, don't abort the add.
-			log.Printf("block %s: ensure rule (continuing anyway): %v", ip, err)
-			ensured++
 			continue
 		}
 		ensured++
+		b.setRuleState(t, zone, "", asIs)
 		if newRuleID != t.GetRuleID(zone) {
 			t.SetRuleID(zone, newRuleID)
 		}
 	}
-	if ensured == 0 && len(conflicts) > 0 {
-		return layerResult{state: layerFailed, detail: strings.Join(conflicts, "; ")}
+	problem := strings.Join(problems, "; ")
+	if ensured == 0 && !retry {
+		// Only conflicts: adding addresses to a list nothing references would only look like protection.
+		return layerResult{state: layerFailed, detail: problem}
 	}
 
 	comment := fmt.Sprintf("zoraxy/%s: %s", c.Source, c.Reason)
@@ -192,11 +196,17 @@ func (b *Blocker) blockAtTarget(ctx context.Context, ip string, c Candidate, t T
 		comment = comment[:100]
 	}
 	if err := client.AddIP(ctx, listID, ip, comment); err != nil {
-		return layerResult{state: layerFailed, detail: err.Error()}
+		if problem != "" {
+			problem = "; " + problem
+		}
+		return layerResult{state: layerFailed, detail: err.Error() + problem}
 	}
-	if len(conflicts) > 0 {
-		// The address is on the list and protects the zones whose rule is ours; say which zones are not covered.
-		return layerResult{state: layerPartial, detail: strings.Join(conflicts, "; ")}
+	switch {
+	case ensured == 0:
+		return layerResult{state: layerFailed, retry: retry, detail: "added to the list " + t.IPListName + ", but no working WAF rule for it could be confirmed: " + problem}
+	case len(problems) > 0:
+		// The address is on the list and protects the zones whose rule works; say which zones are not covered.
+		return layerResult{state: layerPartial, retry: retry, detail: problem}
 	}
 	return layerResult{state: layerOK}
 }

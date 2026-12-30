@@ -78,6 +78,7 @@
 <h1>Zoraxy Cloudflare WAF plugin</h1>
 <div class="sub">Mirrors abusive clients from Zoraxy's access log and blacklist events into a Cloudflare IP List.</div>
 <div id="rcBanner" class="banner error rc" style="display:none"></div>
+<div id="ruleStates" class="banner warn" style="display:none"></div>
 
 <details class="help">
   <summary>How this works (read this first)</summary>
@@ -108,7 +109,8 @@
       folders, CI and agent configuration, diagnostics pages, and endpoints of known exploits; or (3) it makes more than the threshold of 4xx/5xx
       responses within the window (default 30 in 60 seconds; see <em>Detection thresholds</em>). Each family has its own switch, listed under
       <em>Scanner path detection</em> further down this page. Matching is on the request path, ignoring case; <code>/.well-known/</code> never matches.</li>
-    <li>Private, loopback, link-local and Cloudflare's own addresses are never blocked. An IP already actioned is skipped until the
+    <li>Private, loopback, link-local and Cloudflare's own addresses are never blocked. The first time one is noticed it is listed as
+      <em>skipped-invalid-ip</em>; repeats are counted and listed once an hour. An IP already actioned is skipped until the
       <em>re-block cooldown</em> passes (default 24 hours).</li>
     <li><strong>Two layers, independent:</strong> Cloudflare's edge (primary) and, optionally, Zoraxy's own blacklist. The ban in Zoraxy is made
       at once; the Cloudflare block follows in the background. If one layer fails and the other works the action shows as <em>partial</em>, and
@@ -150,6 +152,10 @@
       <strong>Use a name none of your own rules has.</strong> The plugin only ever edits the rule it created. If one of your rules already
       has exactly this name, it is left untouched, the plugin's rule is not created, and blocks are reported as errors (Test Connection
       warns you up front).</li>
+    <li><strong>After the settings were reset</strong> the plugin looks for a rule that does nothing but block its IP list and uses it as it is,
+      with the name and action it has. Set <em>WAF rule name</em> to that rule's name to let the plugin manage it again.</li>
+    <li><strong>If the rule cannot be added</strong> (for example because the zone is at its rule limit), the address still goes on the list, the action
+      shows as <em>error</em> or <em>partial</em>, a notice stays on top of this page, and the plugin keeps trying.</li>
   </ul>
 
   <h3>Good to know</h3>
@@ -578,6 +584,7 @@ function currentProbeAllow() {
 }
 
 function fillForm(cfg) {
+  savedActions = actionsOf(cfg);
   document.getElementById("enabled").checked = !!cfg.enabled;
   document.getElementById("dryRun").checked = !!cfg.dry_run;
   document.getElementById("reactToBlacklist").checked = !!cfg.react_to_blacklist_event;
@@ -633,6 +640,45 @@ function showSaveBanner(ok, text) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+// What the next ban would do about the WAF rule in one zone, from a Test Connection report. Each line starts with ℹ or ⚠ and a space.
+function ruleLines(r, ruleName) {
+  if (r.rule_problem) return ["⚠ The next ban would have no working rule: " + r.rule_problem + "."];
+  if (r.rule_as_is) {
+    return ["ℹ The existing rule \"" + r.rule_as_is.name + "\" (action " + r.rule_as_is.action + ") already blocks this list, so it is used as it is: the plugin does not rename it or " +
+      "change its action, and the Block action set here does not apply. To let the plugin manage it, set WAF rule name to exactly that name."];
+  }
+  if (!r.rule_missing) return [];
+  const none = "No rule named \"" + ruleName + "\" or using exactly this IP list exists yet";
+  const fix = " If one of your rules is this plugin's under an older name, set WAF rule name to exactly that name; otherwise free a rule slot.";
+  if (r.rule_limit_reached) {
+    return ["⚠ " + none + ", and the zone is at its limit of " + r.rule_limit + " custom rules. The next ban would need one more and Cloudflare would refuse it, so nothing would be blocked there." + fix];
+  }
+  if (r.rule_limit_unknown) {
+    return ["⚠ " + none + ", so the next ban adds one to the " + r.rule_count + " this zone has. The zone's limit could not be read (that needs the extra token permission Zone → Zone → Read). " +
+      "Cloudflare's usual limits are 5 on Free, 20 on Pro and 100 on Business: at the limit the rule is refused and nothing would be blocked there." + fix];
+  }
+  return ["ℹ " + none + "; the next ban adds it" + (r.rule_limit ? " (" + r.rule_count + " of " + r.rule_limit + " rules used)" : "") + "."];
+}
+
+// Zones whose WAF rule failed, or is used as it is, at the last ban. Messages can hold rule names, so textContent only.
+function showRuleStates(states) {
+  const box = document.getElementById("ruleStates");
+  const bad = (states || []).some(s => s.problem);
+  box.className = "banner " + (bad ? "error" : "warn");
+  box.textContent = "";
+  (states || []).forEach(s => {
+    const line = document.createElement("div");
+    line.textContent = (s.problem ? "✗ Cloudflare may not be blocking anything in " + s.where + ". At the last ban the WAF rule failed: " : "ℹ " + s.where + ": ") +
+      s.message + " (since " + new Date(s.since).toLocaleString() + ")";
+    box.appendChild(line);
+  });
+  box.style.display = (states || []).length ? "block" : "none";
+}
+
+// The block action of every account, to notice on Save that one was changed.
+const actionsOf = cfg => [cfg.block_action].concat((cfg.additional_targets || []).map(t => t.block_action)).join();
+let savedActions = null;
+
 let lastHistoryKey = null;
 
 function fillHistory(history) {
@@ -680,6 +726,7 @@ function refresh(fillFields) {
     }
     showRcBanner(data.build_label);
     showInlineState(data.inline_asked, data.inline_refused);
+    showRuleStates(data.rule_states);
     fillHistory(data.history);
   }).catch(e => console.error(e));
 }
@@ -711,11 +758,13 @@ document.getElementById("testBtn").addEventListener("click", () => {
       lines.push(body.lists_access ? "✓ Can manage IP Lists (Account Filter Lists)" : "✗ " + (body.lists_error || "no list access"));
       lines.push(body.waf_access ? "✓ Can manage WAF custom rules (Zone WAF)" : "✗ " + (body.waf_error || "no WAF access"));
       const allOk = body.token_valid && body.lists_access && body.waf_access;
-      if (body.waf_access) {
-        lines.push("ℹ Your zone has " + body.rule_count + " custom rule(s) already" +
-          (body.rule_count >= 5 ? " — Free plans allow 5 in total, so adding this plugin's rule may fail" : ""));
-      }
       let hasWarning = false;
+      if (body.waf_access) {
+        lines.push("ℹ Your zone has " + body.rule_count + " custom rule(s) already");
+        const rl = ruleLines(body, document.getElementById("ruleDescription").value);
+        lines.push(...rl);
+        hasWarning = rl.some(l => l.startsWith("⚠"));
+      }
       if (body.rule_name_conflict) {
         hasWarning = true;
         lines.push("⚠ A rule named \"" + document.getElementById("ruleDescription").value + "\" already exists in this zone and is not this " +
@@ -813,13 +862,15 @@ document.getElementById("saveBtn").addEventListener("click", () => {
         showSaveBanner(false, msg);
         return;
       }
+      const actionChanged = savedActions !== null && savedActions !== actionsOf(res.body);
       fillForm(res.body);
       document.getElementById("apiToken").value = ""; // stored now; the placeholder shows it's set
       [1, 2].forEach(n => { document.getElementById("t" + n + "_token").value = ""; });
       const when = new Date().toLocaleTimeString();
       saveStatus.textContent = "✓ Saved at " + when;
       showSaveBanner(true, "✓ Settings saved at " + when + (res.body.enabled ? " — plugin is ENABLED" : " — plugin is not enabled yet") +
-        (res.body.dry_run ? " (dry run: nothing is sent to Cloudflare)." : " (LIVE: blocks are sent to Cloudflare)."));
+        (res.body.dry_run ? " (dry run: nothing is sent to Cloudflare)." : " (LIVE: blocks are sent to Cloudflare).") +
+        (actionChanged ? " The new block action is not at Cloudflare yet: the plugin's rule there is changed at the next real block (a rule it only uses as it is keeps its own action)." : ""));
     })
     .catch(e => { const msg = "Save failed - " + e.message; saveStatus.textContent = msg; showSaveBanner(false, msg); })
     .finally(() => { saveBtn.disabled = false; });
@@ -938,8 +989,9 @@ function renderZoneReports(body, box, listName, ruleName) {
       lines.push(r.lists_access ? "✓ Can manage IP lists (Account Filter Lists)" : "✗ " + (r.lists_error || "no list access"));
       if (r.lists_access) lines.push("ℹ This account has " + r.list_count + " custom list(s); the list \"" + listName + "\" " + (r.list_exists ? "exists" : "does not exist yet (created on the first real block; the account's list quota applies)") + ".");
     }
-    lines.push(r.waf_access ? "✓ " + z + ": can manage WAF custom rules — " + r.rule_count + " custom rule(s) already" + (r.rule_count >= 5 ? " (Free allows 5: adding a rule may fail)" : "")
+    lines.push(r.waf_access ? "✓ " + z + ": can manage WAF custom rules — " + r.rule_count + " custom rule(s) already"
       : "✗ " + z + ": " + (r.waf_error || "no WAF access"));
+    if (r.waf_access) ruleLines(r, ruleName).forEach(l => lines.push(l.slice(0, 2) + z + ": " + l.slice(2)));
     if (r.rule_name_conflict) lines.push("⚠ " + z + ": a rule named \"" + ruleName + "\" already exists and is not this plugin's; it will not be changed and this zone would not be protected.");
   });
   const bad = lines.some(l => l.startsWith("✗"));

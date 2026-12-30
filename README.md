@@ -118,6 +118,7 @@ To test it end to end, request `/.git/config` from an address you don't mind blo
 |---|---|
 | A legitimate visitor was blocked | Remove the address from the Cloudflare list, and from each selected Zoraxy blacklist. If the Detail column names a sensitive path your application really uses, add it to the never-ban list. |
 | Nothing appears in Cloudflare | Normal until the first real block. Check that **Dry run** is off, and use **Test Connection**. |
+| "Maximum number of custom rules" (error 50001) | The zone has no free rule slot. If one of its rules is the plugin's under an older name, set **WAF rule name** to exactly that name; otherwise free a slot. Waiting blocks complete by themselves. |
 | "Maximum number of lists" | Your Cloudflare account is at its list limit. Delete an unused list, or name an existing *block* list. Never reuse an allow list. |
 | Zoraxy bans don't block anything | See the two conditions under [Zoraxy's own blacklist](#zoraxys-own-blacklist). |
 | An action shows `partial` | One layer failed, and the Detail column says why. A failed Cloudflare block is retried by itself and shows `synced` when it works. |
