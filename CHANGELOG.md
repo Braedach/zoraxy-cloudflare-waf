@@ -6,6 +6,7 @@ Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's 
 **Test Connection says when the WAF rule is in place, and no longer trusts Cloudflare's count of rules using a list.** *Why:* it reported only problems about the rule, so a working one left no line at all, next to a list "used by 0 rules". That 0 is Cloudflare's own counter, which can be 0 for a list an active rule uses.
 - A line confirms the plugin's rule: switched on, its action, using the list. It warns if that rule is switched off, only logs, or has another expression.
 - **Fixed: the warning that other rules use the list** relied on the same counter and could stay silent, for example for an allow rule. The zone's rules are now read directly and the rules named, also in the test of several zones. Rules in another zone are still known only from Cloudflare's counter.
+- **Fixed: a ban is no longer recorded as `blocked` while the plugin's rule is switched off in Cloudflare.** *Why:* nothing is blocked then, so it was the same false report as a missing rule. The rule is still left off. The address goes on the list, the action is `error` (or `partial` if something else took the ban), the settings page says why, and waiting blocks complete within about half an hour of switching the rule on.
 
 ## 0.6.3-rc1 — 2026-12-30 (release candidate, not a stable release)
 

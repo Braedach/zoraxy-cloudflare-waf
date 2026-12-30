@@ -41,6 +41,14 @@ func (e *RuleNotUsableError) Error() string {
 	return fmt.Sprintf("this zone already has a rule for exactly the list $%s, but %s - not changing it and not adding another one", e.ListName, e.Reason)
 }
 
+// RulePausedError means the plugin's own rule is switched off in Cloudflare. That is the operator's choice and is left alone, but
+// nothing is blocked meanwhile. It is the one error EnsureBlockRule returns together with the rule's ID.
+type RulePausedError struct{ Description string }
+
+func (e *RulePausedError) Error() string {
+	return fmt.Sprintf("the plugin's rule %q is switched off in Cloudflare, so it blocks nothing. The plugin leaves it off: switch it on in Cloudflare", e.Description)
+}
+
 // RuleQuotaError means Cloudflare refused the plugin's rule because the zone is at its maximum number of custom rules.
 type RuleQuotaError struct {
 	Description string

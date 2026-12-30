@@ -50,6 +50,8 @@ configured by hand, and the code is written so that it can't:
   cannot know that it created it. The settings page and Test Connection name the rule; set **WAF rule name** to exactly that name to let
   the plugin manage it. A rule with any other condition, or a `skip` rule, is never considered. If there are several such rules, or the
   only one is switched off or only logs, the plugin neither edits nor adds anything and reports it.
+- **A rule you switch off stays off.** The plugin never switches its rule back on, but it does not call that a block either: addresses still
+  go on the list, the action is `error` or `partial`, the settings page says so, and the waiting blocks complete after you switch it on.
 - **A rule that cannot be made is never reported as a block.** If the rule cannot be added or checked (zone at its rule limit, a failed
   read, ...), the address still goes on the list, the action is `error` (or `partial` if another zone, account or Zoraxy took it), the
   settings page shows a notice on top, and the block is retried in the background until the zone has a working rule.

@@ -253,8 +253,9 @@ func TestEnsureBlockRule_AdoptsOwnRuleByName_PatchesOnlyIt_KeepsPausedState(t *t
 		"PATCH /zones/zone/rulesets/RS1/rules/OURS": ok(rulesetJSON(rules)),
 	})
 	id, _, err := c.EnsureBlockRule(context.Background(), "mylist", "managed_challenge", "Zoraxy WAF", "")
-	if err != nil || id != "OURS" {
-		t.Fatalf("got id=%q err=%v", id, err)
+	var paused *RulePausedError
+	if !errors.As(err, &paused) || id != "OURS" {
+		t.Fatalf("a switched-off rule is ours but blocks nothing: got id=%q err=%v", id, err)
 	}
 	w := f.writes()
 	if len(w) != 1 || w[0].Method != http.MethodPatch || w[0].Path != "/zones/zone/rulesets/RS1/rules/OURS" {

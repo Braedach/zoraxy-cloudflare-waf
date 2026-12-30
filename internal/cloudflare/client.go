@@ -536,6 +536,8 @@ func referencesList(expression, listName string) bool {
 //   - Failing both, one enabled rule whose whole expression is exactly ours is used as it stands. We cannot
 //     know that we created it, so it is not edited and its ID is not stored (a stored ID would make it ours to
 //     edit on the next call): it is returned as the second result and the first is existingRuleID, unchanged.
+//   - Our own rule that the operator switched off is kept in line but never switched on. It blocks nothing, so the
+//     result is its ID together with a RulePausedError.
 func (c *Client) EnsureBlockRule(ctx context.Context, listName, action, description, existingRuleID string) (string, *ExistingRule, error) {
 	url := fmt.Sprintf("%s/zones/%s/rulesets/phases/%s/entrypoint", c.base(), c.ZoneID, firewallCustomPhase)
 	expression := blockExpression(listName)
@@ -559,12 +561,17 @@ func (c *Client) EnsureBlockRule(ctx context.Context, listName, action, descript
 		id, err := c.addRule(ctx, rs, expression, action, description)
 		return id, nil, err
 	}
-	match := plan.managed
-	if match.Expression == expression && match.Action == action && match.Description == description {
-		return match.ID, nil, nil // already correct, nothing to do
+	match, id := plan.managed, plan.managed.ID
+	if match.Expression != expression || match.Action != action || match.Description != description {
+		var err error
+		if id, err = c.patchRule(ctx, rs.ID, *match, expression, action, description); err != nil {
+			return "", nil, err
+		}
 	}
-	id, err := c.patchRule(ctx, rs.ID, *match, expression, action, description)
-	return id, nil, err
+	if match.Enabled != nil && !*match.Enabled {
+		return id, nil, &RulePausedError{Description: description}
+	}
+	return id, nil, nil
 }
 
 // createFirstRule handles a 404 on the phase entrypoint. Before writing anything it lists the zone's

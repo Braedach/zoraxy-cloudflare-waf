@@ -104,3 +104,36 @@ func TestRuleAsIs_IsABlock_StoresNoRuleID_AndIsShown(t *testing.T) {
 		t.Errorf("got %+v", st)
 	}
 }
+
+func TestRulePaused_IsNotReportedAsBlocked_IsLeftOff_AndCompletesWhenSwitchedOn(t *testing.T) {
+	r := acctRoutes("a", "z1")
+	on := r["GET "+entry("z1")]
+	r["GET "+entry("z1")] = cfOK(`{"id":"RS-z1","rules":[` + strings.Replace(ourRule, `"enabled":true`, `"enabled":false`, 1) + `]}`)
+	m := buildMulti(t, live(), tspec{account: "a", zones: []string{"z1"}, routes: r})
+	m.rules["/z1"] = "" // found by name: its ID must be remembered although it is off
+	if a := m.submit("203.0.113.9"); a.Result != "error" || !strings.Contains(a.Detail, "switched off in Cloudflare") {
+		t.Fatalf("got %+v", a)
+	}
+	if id := m.rules["/z1"]; id != "OURS" {
+		t.Errorf("stored rule ID %q, want OURS", id)
+	}
+	if st := m.b.RuleStates(); len(st) != 1 || !st[0].Problem {
+		t.Errorf("the settings page must be told: %+v", st)
+	}
+	f := m.fakes["a"]
+	if n := f.count("POST", "/accounts/a/rules/lists/L1/items"); n != 1 {
+		t.Errorf("the address must still go on the list, got %d adds", n)
+	}
+	for _, rq := range f.reqs {
+		if strings.HasPrefix(rq.Path, "/zones/") && rq.Method != "GET" {
+			t.Errorf("a rule the operator switched off must not be touched: %s %s", rq.Method, rq.Path)
+		}
+	}
+	f.mu.Lock()
+	f.routes["GET "+entry("z1")] = on
+	f.mu.Unlock()
+	drainAt(m.b, time.Now().Add(2*time.Minute))
+	if h := m.b.History(); h[len(h)-1].Result != "blocked" || len(m.b.RuleStates()) != 0 {
+		t.Fatalf("got %+v, notices %+v", h[len(h)-1], m.b.RuleStates())
+	}
+}
