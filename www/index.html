@@ -18,6 +18,11 @@
   }
   .row { display: flex; align-items: center; gap: 0.5rem; margin: 0.6rem 0; }
   .row label { margin: 0; }
+  .probe-group { margin: 0.9rem 0 0.4rem; padding-top: 0.5rem; border-top: 1px solid #eee; }
+  .probe-group:first-child { border-top: none; padding-top: 0; }
+  .probe-group-head { display: flex; align-items: baseline; gap: 0.75rem; }
+  .probe-group-head a { font-size: 0.8rem; color: #f38020; }
+  .probe-group .row { margin: 0.35rem 0 0.35rem 0.5rem; align-items: flex-start; }
   button { margin-top: 1rem; padding: 0.5rem 1rem; border: 0; border-radius: 4px; background: #f38020; color: white; cursor: pointer; }
   button:hover { background: #d9701c; }
   button:disabled { background: #ccc; cursor: not-allowed; }
@@ -212,7 +217,7 @@
 
   <fieldset id="probeFieldset">
     <legend>Scanner path detection (takes effect on save, no restart)</legend>
-    <div class="limits" style="margin-bottom:0.5rem">Each ticked family below bans a client that asks for one of its paths, <strong>whatever the response status</strong>.
+    <div class="limits" style="margin-bottom:0.5rem">Paths are grouped by what the visitor is after. Each ticked family below bans a client that asks for one of its paths, <strong>whatever the response status</strong>.
       Untick a family only if an application you run behind the proxy legitimately serves those paths: its visitors would otherwise be banned.
       These switches change <strong>this plugin only</strong> — a Cloudflare edge rule that also blocks the same paths (for example your WAF rule for known probe paths)
       has to be changed separately.</div>
@@ -457,41 +462,85 @@ function loadZoraxyRules() {
 
 // Probe families: id = the label the plugin uses in a ban reason (must match logtail.ProbeCategories; a Go test checks this list).
 const PROBE_CATEGORIES = [
-  { id: "vcs", text: "Version-control folders", ex: "/.git, /.svn, /.hg" },
-  { id: "dotenv", text: "Environment files", ex: "/.env and variants" },
-  { id: "tool-or-cloud-dir", text: "Tool and cloud folders", ex: "/.aws, /.docker, /.kube, /.ssh, /.azure, /.gcloud, /.anthropic; at the site root: /.config, /.vscode, /.idea" },
-  { id: "credential-dotfile", text: "Credential dotfiles", ex: ".netrc, .npmrc, .pypirc, .htpasswd, .htaccess, .bash_history, .DS_Store; at the site root: .boto, .s3cfg, .amplifyrc" },
-  { id: "agent-config", text: "AI-coding-agent configuration (site root only)", ex: "/.claude, /.cursor, /.mcp.json" },
-  { id: "ci-config", text: "CI definitions (site root only)", ex: "/.github/, /.gitlab/, /.circleci/, /.gitlab-ci.yml, /.travis.yml" },
-  { id: "credential-file", text: "Files named like credentials", ex: "credentials.json, client_secret…, service-account…" },
-  { id: "ssh-key", text: "SSH private keys", ex: "id_rsa, id_ed25519, id_ecdsa" },
-  { id: "exploit-endpoints", text: "Known exploit endpoints", ex: "/vendor/phpunit/…, /_ignition/, /debug/default/, /vendor/laravel-filemanager, /wp-json/gravitysmtp/, scanner canary paths (…-notfound)" },
-  { id: "php-diagnostics", text: "PHP diagnostics pages", ex: "phpinfo.php, php-info.php, /phpinfo, /info.php, /php.php, /i.php, /pi.php (root only), /_profiler/phpinfo" },
-  { id: "app-config", text: "Application configuration and PHP backup copies", ex: "/config/database.yml, /app/config/parameters.yml, /sites/default/settings.php, /app/etc/env.php, /.my.cnf, config.php.bak" },
-  { id: "panel-and-debug", text: "Hosting-panel and debug endpoints (site root only)", ex: "/___proxy_subdomain_cpanel, /server-status, /_profiler, /telescope/requests, /trace.axd, /@vite/env" },
-  { id: "edge-and-server-exploits", text: "Exploit pages of appliances, application servers and routers", ex: "/mgmt/tm/, /+CSCOE+/, /remote/fgt_lang, /dana-na/, /CFIDE/adminapi/, /wls-wsat/, /boaform/, /web.config, /WEB-INF/, ThinkPHP invokefunction" },
-  { id: "attack-strings", text: "Attack strings in a request", ex: "../, /etc/passwd, /actuator/, SQL UNION SELECT, ${jndi:, php://, Spring4Shell, SQL delays, Shellshock, cloud-metadata addresses" },
+  { id: "vcs", g: "dev", text: "Version-control folders", ex: "/.git, /.svn, /.hg" },
+  { id: "dotenv", g: "secrets", text: "Environment files", ex: "/.env and variants" },
+  { id: "tool-or-cloud-dir", g: "dev", text: "Tool and cloud folders", ex: "/.aws, /.docker, /.kube, /.ssh, /.azure, /.gcloud, /.anthropic; at the site root: /.config, /.vscode, /.idea" },
+  { id: "credential-dotfile", g: "secrets", text: "Credential dotfiles", ex: ".netrc, .npmrc, .pypirc, .htpasswd, .htaccess, .bash_history, .DS_Store; at the site root: .boto, .s3cfg, .amplifyrc" },
+  { id: "agent-config", g: "dev", text: "AI-coding-agent configuration (site root only)", ex: "/.claude, /.cursor, /.mcp.json" },
+  { id: "ci-config", g: "dev", text: "CI definitions (site root only)", ex: "/.github/, /.gitlab/, /.circleci/, /.gitlab-ci.yml, /.travis.yml" },
+  { id: "credential-file", g: "secrets", text: "Files named like credentials", ex: "credentials.json, client_secret…, service-account…" },
+  { id: "ssh-key", g: "secrets", text: "SSH private keys", ex: "id_rsa, id_ed25519, id_ecdsa" },
+  { id: "exploit-endpoints", g: "exploit", text: "Known exploit endpoints", ex: "/vendor/phpunit/…, /_ignition/, /debug/default/, /vendor/laravel-filemanager, /wp-json/gravitysmtp/, scanner canary paths (…-notfound)" },
+  { id: "php-diagnostics", g: "admin", text: "PHP diagnostics pages", ex: "phpinfo.php, php-info.php, /phpinfo, /info.php, /php.php, /i.php, /pi.php (root only), /_profiler/phpinfo" },
+  { id: "app-config", g: "secrets", text: "Application configuration and PHP backup copies", ex: "/config/database.yml, /app/config/parameters.yml, /sites/default/settings.php, /app/etc/env.php, /.my.cnf, config.php.bak" },
+  { id: "panel-and-debug", g: "admin", text: "Hosting-panel and debug endpoints (site root only)", ex: "/___proxy_subdomain_cpanel, /server-status, /_profiler, /telescope/requests, /trace.axd, /@vite/env" },
+  { id: "edge-and-server-exploits", g: "exploit", text: "Exploit pages of appliances, application servers and routers", ex: "/mgmt/tm/, /+CSCOE+/, /remote/fgt_lang, /dana-na/, /CFIDE/adminapi/, /wls-wsat/, /boaform/, /web.config, /WEB-INF/, ThinkPHP invokefunction" },
+  { id: "attack-strings", g: "attack", text: "Attack strings in a request", ex: "../, /etc/passwd, /actuator/, SQL UNION SELECT, ${jndi:, php://, Spring4Shell, SQL delays, Shellshock, cloud-metadata addresses" },
+];
+
+// Display order and wording of the groups. Each family belongs to one group (g); the saved settings only ever hold family ids.
+const PROBE_GROUPS = [
+  { id: "secrets", title: "Secrets and credentials", help: "Files that hold passwords, keys and tokens. Nothing legitimate serves these." },
+  { id: "dev", title: "Source code, developer and CI tooling", help: "Version-control folders, tool folders and pipeline files left on a web root." },
+  { id: "admin", title: "Diagnostics and admin pages", help: "Debug, status and hosting-panel pages. Untick if you really publish one of them." },
+  { id: "exploit", title: "Known exploit paths", help: "Paths of specific vulnerable products. Only a scanner looking for that product asks for these." },
+  { id: "attack", title: "Attack strings in a request", help: "Path traversal, injection and similar strings anywhere in the request." },
 ];
 
 function renderProbeCats(disabled) {
   const off = new Set(disabled || []);
   const box = document.getElementById("probeCats");
   box.innerHTML = "";
-  PROBE_CATEGORIES.forEach(c => {
-    const row = document.createElement("div");
-    row.className = "row";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.id = "probe_" + c.id;
-    cb.dataset.probe = c.id;
-    cb.checked = !off.has(c.id);
-    const lab = document.createElement("label");
-    lab.htmlFor = cb.id;
-    lab.textContent = c.text + " — " + c.ex;
-    row.appendChild(cb);
-    row.appendChild(lab);
-    box.appendChild(row);
-    cb.addEventListener("change", updateProbeWarning);
+  PROBE_GROUPS.forEach(g => {
+    const cats = PROBE_CATEGORIES.filter(c => c.g === g.id);
+    if (!cats.length) return;
+    const wrap = document.createElement("div");
+    wrap.className = "probe-group";
+    const head = document.createElement("div");
+    head.className = "probe-group-head";
+    const title = document.createElement("strong");
+    title.textContent = g.title;
+    const count = document.createElement("span");
+    count.className = "limits probe-count";
+    const allOn = document.createElement("a");
+    allOn.href = "#"; allOn.textContent = "all on";
+    const allOff = document.createElement("a");
+    allOff.href = "#"; allOff.textContent = "all off";
+    head.append(title, count, allOn, allOff);
+    wrap.appendChild(head);
+    const help = document.createElement("div");
+    help.className = "limits";
+    help.textContent = g.help;
+    wrap.appendChild(help);
+    const boxes = [];
+    cats.forEach(c => {
+      const row = document.createElement("div");
+      row.className = "row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = "probe_" + c.id;
+      cb.dataset.probe = c.id;
+      cb.checked = !off.has(c.id);
+      const lab = document.createElement("label");
+      lab.htmlFor = cb.id;
+      const name = document.createElement("span");
+      name.textContent = c.text;
+      const ex = document.createElement("span");
+      ex.className = "limits";
+      ex.textContent = " — " + c.ex;
+      lab.append(name, ex);
+      row.appendChild(cb);
+      row.appendChild(lab);
+      wrap.appendChild(row);
+      boxes.push(cb);
+    });
+    const refresh = () => { count.textContent = "(" + boxes.filter(b => b.checked).length + " of " + boxes.length + " on)"; };
+    const setAll = v => e => { e.preventDefault(); boxes.forEach(b => { b.checked = v; }); refresh(); updateProbeWarning(); };
+    allOn.addEventListener("click", setAll(true));
+    allOff.addEventListener("click", setAll(false));
+    boxes.forEach(b => b.addEventListener("change", () => { refresh(); updateProbeWarning(); }));
+    refresh();
+    box.appendChild(wrap);
   });
   updateProbeWarning();
 }
