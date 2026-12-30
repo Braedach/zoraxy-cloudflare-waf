@@ -69,6 +69,15 @@ var probePatterns = []struct {
 	{"credential-file", regexp.MustCompile(`(?i)/[^/?]*(credentials|client_secret|service[-_]?account|application_default_credentials)[^/?]*\.(json|xml|db|ya?ml)(?:\?|$)`)},
 	{"ssh-key", regexp.MustCompile(`(?i)/id_(rsa|ed25519|ecdsa)(?:[^a-z0-9]|$)`)},
 
+	// Added 30 Dec 2026 after replaying the September and October logs (about 46,500 external requests): file names that scanners ask
+	// for at the site root and that were not recognised. Each was asked for by 10 to 30 different addresses. ANCHORED TO THE SITE ROOT
+	// (or the framework's own config/ ssl/ keys folder) for the same reason as agent-config. Left out on purpose because real
+	// applications serve them: config.json, config.js, env.js, settings.json, appsettings.json (Blazor serves it), /graphql, bare /credentials.
+	{"vcs", regexp.MustCompile(`(?i)^/\.git(config|modules|-credentials)(?:\?|$)`)},
+	{"credential-dotfile", regexp.MustCompile(`(?i)^/\.(bashrc|bash_profile|zshrc|profile|pgpass|terraform|terraform\.lock\.hcl)(?:[^a-z0-9_]|$)`)},
+	{"agent-config", regexp.MustCompile(`(?i)^/(\.(codex|windsurf|aider|gemini)(/|$|\?)|claude_desktop_config\.json(?:\?|$))`)},
+	{"credential-file", regexp.MustCompile(`(?i)^/(?:(?:config|ssl|certs?|keys?)/)?(?:secrets?\.(?:json|ya?ml|ini)|credentials\.(?:ini|js)|(?:server|privatekey|key)\.(?:key|pem)|(?:key|sa|gcp-key|gc-service|firebase-admin[a-z0-9_-]*)\.json|master\.key)(?:\?|$)`)},
+
 	// Added after analysing seven months of real traffic (about 1,600 external addresses, 267 of them scanners):
 	//
 	// exploit-endpoints: paths of known remote-code-execution holes that no site serves on purpose (PHPUnit's eval-stdin,
@@ -84,8 +93,9 @@ var probePatterns = []struct {
 	// app-config: configuration files with passwords in them, and editor or backup copies of PHP files, which a server hands out as
 	// text. At the site root and in the frameworks' own folders only, so a git forge showing a repository is not affected.
 	{"app-config", regexp.MustCompile(`(?i)^/(app/)?config/((parameters|database|databases|secrets)\.ya?ml|settings\.inc\.php)(?:\?|$)|^/(parameters\.ya?ml|robomongo\.json|cpanel\.config|redis\.conf|dump\.rdb|\.my\.cnf|\.dev\.vars|sites/default/settings\.php|app/etc/(env\.php|local\.xml))(?:\?|$)|^/[^?]*\.php(\.(bak|old|save|swp|orig)|~)(?:\?|$)`)},
+	{"app-config", regexp.MustCompile(`(?i)^/(?:config/)?(?:docker-compose(?:\.[a-z]+)?\.ya?ml|compose\.ya?ml|dockerfile|serverless\.ya?ml|terraform\.tfvars|rclone\.conf|aws\.(?:ya?ml|json|php)|stripe\.json)(?:\?|$)|^/vendor/composer/installed\.json(?:\?|$)`)},
 	// panel-and-debug: hosting-panel proxy paths and framework or server debug endpoints, at the site root only.
-	{"panel-and-debug", regexp.MustCompile(`(?i)/___proxy_subdomain_(whm|cpanel|webmail)|^/(server-status|_profiler|telescope/requests|trace\.axd|@vite/env)(?:[/?]|$)`)},
+	{"panel-and-debug", regexp.MustCompile(`(?i)/___proxy_subdomain_(whm|cpanel|webmail)|^/(server-status|_profiler|telescope/requests|trace\.axd|@vite/env|_debugbar/(?:open|assets)|_environment)(?:[/?]|$)|^/(?:wp-content/debug\.log|storage/logs/laravel\.log|webroot/index\.php/_environment)(?:\?|$)`)},
 	// edge-and-server-exploits: the entry pages of exploits for appliances, application servers and routers that CISA lists as exploited
 	// (F5, Cisco, Fortinet, Ivanti/Pulse, Citrix, ColdFusion, WebLogic, JBoss, Confluence, vCenter, SharePoint, OFBiz, Liferay, ThinkPHP) and for home routers, plus ASP.NET and Java
 	// files a server must never hand out. Only the paths of the exploit itself, never a product's login page, which a real site may serve:
@@ -96,7 +106,7 @@ var probePatterns = []struct {
 		`|^/CFIDE/(?:adminapi|administrator|wizards)/|^/cf_scripts/scripts/ajax/|^/(?:wls-wsat|bea_wls_internal|_async)/` +
 		`|^/(?:boaform|GponForm|goform)/|^/cgi-bin/(?:luci|ViewLog\.asp|mainfunction\.cgi|supportInstaller|config\.exp|file_transfer\.cgi)|^/(?:setup|apply_sec)\.cgi(?:\?|$)` +
 		`|^/(?:web\.config|elmah\.axd|WEB-INF/)|^/ui/vropspluginui|^/analytics/ceip/|/_layouts/\d+/ToolPane\.aspx|^/webtools/control/|^/api/jsonws/invoke` +
-		`|/pages/createpage-entervariables\.action|/template/aui/text-inline\.vm|think(?:\\|/)app/invokefunction`)},
+		`|^/ecp/Current/exporttool/|/_/;/META-INF/|/pages/createpage-entervariables\.action|/template/aui/text-inline\.vm|think(?:\\|/)app/invokefunction`)},
 }
 
 // knownLegitimatePaths are exact request paths that look like probes to a pattern but are an application's own

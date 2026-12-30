@@ -530,3 +530,34 @@ func TestAttackStrings_HaveTheirOwnSwitch(t *testing.T) {
 		t.Error("header checks are not part of the switch")
 	}
 }
+
+// Names added on 30 Dec 2026 after replaying real September and October logs: scanners ask for these at the site root.
+func TestProbePaths_RootFileNamesFromTheLogReplay(t *testing.T) {
+	flagged := map[string]string{
+		"/docker-compose.yml": "app-config", "/Dockerfile": "app-config", "/config/aws.yml": "app-config", "/serverless.yaml": "app-config",
+		"/terraform.tfvars": "app-config", "/vendor/composer/installed.json": "app-config", "/rclone.conf": "app-config",
+		"/secrets.json": "credential-file", "/secrets.yml?x=1": "credential-file", "/credentials.ini": "credential-file", "/key.pem": "credential-file",
+		"/server.key": "credential-file", "/ssl/server.key": "credential-file", "/config/master.key": "credential-file", "/gcp-key.json": "credential-file",
+		"/firebase-adminsdk.json": "credential-file", "/sa.json": "credential-file",
+		"/.git-credentials": "vcs", "/.gitconfig": "vcs", "/.gitmodules": "vcs",
+		"/.bashrc": "credential-dotfile", "/.terraform.lock.hcl": "credential-dotfile",
+		"/.codex/config.toml": "agent-config", "/claude_desktop_config.json": "agent-config",
+		"/wp-content/debug.log": "panel-and-debug", "/storage/logs/laravel.log": "panel-and-debug", "/_environment": "panel-and-debug", "/_debugbar/open": "panel-and-debug",
+		"/ecp/Current/exporttool/microsoft.exchange.ediscovery.exporttool.application":                      "edge-and-server-exploits",
+		"/s/33e27393e2431313e2838313/_/;/META-INF/maven/com.atlassian.jira/jira-webapp-dist/pom.properties": "edge-and-server-exploits",
+	}
+	for p, want := range flagged {
+		got, ok := matchProbePathWith(p, nil)
+		if !ok || got != want {
+			t.Errorf("%s: got %q,%v want %q", p, got, ok, want)
+		}
+	}
+	// Real applications and git forges serve these; none may be flagged.
+	for _, p := range []string{"/config.json", "/config.js", "/env.js", "/settings.json", "/appsettings.json", "/graphql", "/credentials", "/key",
+		"/owner/repo/src/branch/main/Dockerfile", "/owner/repo/raw/branch/main/docker-compose.yml", "/owner/repo/src/main/.gitmodules",
+		"/docs/secrets.json", "/app/_environment-setup", "/.well-known/secrets.json"} {
+		if got, ok := matchProbePathWith(p, nil); ok {
+			t.Errorf("%s was flagged as %s", p, got)
+		}
+	}
+}

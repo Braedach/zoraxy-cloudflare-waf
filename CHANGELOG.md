@@ -2,6 +2,14 @@
 
 Versions follow the plugin's own `version_major/minor/patch` (shown in Zoraxy's plugin list).
 
+## Unreleased: scanner file names and settings layout
+
+**More scanner file names recognised, and a clearer settings page.** *Why:* the September and October 2026 Zoraxy logs (about 46,500 outside requests) showed probes for files that nothing recognised.
+- **New names, in the existing families (no new switch, nothing to migrate):** `docker-compose*.yml`, `Dockerfile`, `serverless.yml`, `terraform.tfvars`, `rclone.conf` and `/config/aws.*` (app-config); `secrets.json/yml`, `credentials.ini/js`, `key.pem`, `server.key`, `master.key`, `gcp-key.json`, `firebase-adminsdk*.json`, `sa.json` (credential-file); `.git-credentials`, `.gitconfig`, `.gitmodules` (vcs); `.bashrc`, `.terraform.lock.hcl` (credential-dotfile); `.codex/`, `.windsurf/`, `claude_desktop_config.json` (agent-config); `wp-content/debug.log`, `laravel.log`, `/_environment`, `/_debugbar/` (panel-and-debug); an Exchange export-tool page and Jira `pom.properties` probes (edge-and-server-exploits). All at the site root, so a git forge showing a repository is not affected.
+- **Checked on the two logs:** every new match was an outside address, none from the local network, and every one of the 163 addresses was already banned by an older rule. The new names only bring the ban earlier.
+- **Left out on purpose** because real applications serve them: `config.json`, `config.js`, `env.js`, `settings.json`, `appsettings.json` (Blazor), `/graphql`, a bare `/credentials`.
+- **Settings page:** *Scanner path detection* shows five groups (secrets and credentials; source code, developer and CI tooling; diagnostics and admin pages; known exploit paths; attack strings), one tick each, with the individual families under *Fine-tune*. Saved settings are unchanged.
+
 ## Unreleased
 **A WAF rule that is missing is no longer reported as a working block.** *Why:* after a server rebuild the WAF rule name was back at its default, so the plugin did not recognise its own rule. The zone was at its limit of custom rules, Cloudflare refused another one (error 50001) for a whole day, and every ban was still recorded as `blocked`. The bans worked only because the old rule still used the list.
 - **Fixed: a rule failure counts.** If the rule cannot be added or checked, the address still goes on the list, but the action is `error` (or `partial` if another zone, account or Zoraxy took the ban), a notice stays on top of the settings page, and the block is retried until the zone has a working rule. **Expect `error` or `partial` where such bans used to say `blocked`.** Before, a failed read of the rules was also called `blocked`; it is now retried after a minute.
